@@ -7,7 +7,8 @@
 국내
 - 코스피 200 선물(근월물, 네이버): 가격·베이시스(선물 − 현물)·투자자별 순매수(단위 미표기, 계약으로 보임)
 공통
-- 옵션 만기일: 국내 매월 둘째 목요일, 미국 매월 셋째 금요일, 3·6·9·12월은 동시만기(규칙 계산, 휴일 미반영)
+- 옵션 만기일: 국내 매월 둘째 목요일, 미국 매월 셋째 금요일, 3·6·9·12월은 동시만기(규칙 계산)
+  · 미국은 셋째 금요일이 휴장(성금요일·준틴스)이면 전날로 당김. 국내 휴일은 미반영
 """
 from datetime import date, timedelta
 
@@ -114,6 +115,23 @@ def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
     return d + timedelta(weeks=n - 1)
 
 
+def us_holiday(d: date) -> bool:
+    """셋째 금요일에 겹칠 수 있는 미국 증시 휴장일: 성금요일·준틴스(6/19, 주말이면 대체 휴일)."""
+    from pandas.tseries.holiday import GoodFriday, USFederalHolidayCalendar
+    ts = pd.Timestamp(d)
+    if ts in GoodFriday.dates(ts, ts):
+        return True
+    rule = next(r for r in USFederalHolidayCalendar.rules if "Juneteenth" in r.name)
+    return ts in rule.dates(ts, ts)
+
+
+def us_expiry(year: int, month: int) -> date:
+    d = _nth_weekday(year, month, 4, 3)
+    while us_holiday(d):
+        d -= timedelta(days=1)
+    return d
+
+
 def expiries(today: date, months: int = 3) -> list[dict]:
     """앞으로 months개월 안의 옵션 만기일 [{날짜, 시장, 이름}]. 국내 둘째 목요일, 미국 셋째 금요일, 분기월은 동시만기."""
     out = []
@@ -121,7 +139,7 @@ def expiries(today: date, months: int = 3) -> list[dict]:
         y, m = today.year + (today.month - 1 + k) // 12, (today.month - 1 + k) % 12 + 1
         quarter = m in (3, 6, 9, 12)
         kr = _nth_weekday(y, m, 3, 2)
-        us = _nth_weekday(y, m, 4, 3)
+        us = us_expiry(y, m)
         out.append({"날짜": kr, "시장": "국내", "이름": "선물·옵션 동시만기" if quarter else "옵션 만기"})
         out.append({"날짜": us, "시장": "미국", "이름": "쿼드러플 위칭" if quarter else "월물 옵션 만기"})
     return sorted([e for e in out if e["날짜"] >= today], key=lambda e: e["날짜"])

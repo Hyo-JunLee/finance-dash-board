@@ -939,7 +939,8 @@ def expiry_line(today=None, markets=("국내", "미국"), n: int = 4) -> str:
     for e in [x for x in expiries(today) if x["시장"] in markets][:n]:
         d = (e["날짜"] - today).days
         tag = "**오늘**" if d == 0 else f"**D-{d}**" if d <= 7 else f"D-{d}"
-        parts.append(f"{e['날짜']:%m/%d}({'월화수목금토일'[e['날짜'].weekday()]}) {e['시장']} {e['이름']} {tag}")
+        mkt = f"{e['시장']} " if len(markets) > 1 else ""  # 시장이 하나면 제목에 있으니 생략
+        parts.append(f"{e['날짜']:%m/%d}({'월화수목금토일'[e['날짜'].weekday()]}) {mkt}{e['이름']} {tag}")
     return " · ".join(parts)
 
 

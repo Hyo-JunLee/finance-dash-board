@@ -15,3 +15,10 @@ def test_expiries_rules():
 def test_term_state():
     assert term_state(1.05).startswith("백워데이션") and term_state(0.95).startswith("평평")
     assert term_state(0.8).startswith("콘탱고")
+
+
+def test_us_expiry_holiday_shift():
+    from data.derivatives import us_expiry
+    assert us_expiry(2026, 6) == date(2026, 6, 18)   # 셋째 금요일 6/19 = 준틴스 → 목요일
+    assert us_expiry(2025, 4) == date(2025, 4, 17)   # 셋째 금요일 4/18 = 성금요일 → 목요일
+    assert us_expiry(2026, 12) == date(2026, 12, 18)  # 평소엔 셋째 금요일
