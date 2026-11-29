@@ -334,7 +334,7 @@ def load() -> dict:
         return {}
 
 
-def run(fri: date, send=None, log=None) -> dict:
+def run(fri: date, send=None, log=None, channel=None) -> dict:
     facts, info = build_facts(fri)
     data, meta = write(facts)
     r = {**data, "facts": facts, "have_friday": info.get("have_friday"), "meta": meta,
@@ -348,10 +348,12 @@ def run(fri: date, send=None, log=None) -> dict:
         log.info(f"[주간 리뷰] {fri} 작성 · 숫자 제외 {meta.get('dropped_numbers')}")
     if send:
         send(telegram_text(fri, r) + (f"\n\n📊 {config.DASHBOARD_URL}" if config.DASHBOARD_URL else ""))
+    if channel:  # 내 채널: 대시보드 주소(사설) 없이
+        channel(telegram_text(fri, r))
     return r
 
 
-def check_and_run(send=None, log=None, now: datetime | None = None) -> dict | None:
+def check_and_run(send=None, log=None, now: datetime | None = None, channel=None) -> dict | None:
     """토요일 09:00 이후 그 주 리뷰가 없으면 작성 (금요일 종가가 아직이면 토요일 15시까지 기다림)."""
     now = (now or datetime.now(KST)).astimezone(KST)
     if not due(now):
@@ -367,4 +369,4 @@ def check_and_run(send=None, log=None, now: datetime | None = None) -> dict | No
                 return None  # 재무부 금요일 종가가 아직 → 다음 점검
         except Exception:
             return None
-    return run(fri, send=send, log=log)
+    return run(fri, send=send, log=log, channel=channel)

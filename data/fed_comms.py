@@ -248,7 +248,7 @@ def statement_telegram(d: date, ai: dict) -> str:
     return "\n".join(lines)
 
 
-def check_statement(meetings: list[date], send=None, log=None, now: datetime | None = None) -> dict | None:
+def check_statement(meetings: list[date], send=None, log=None, now: datetime | None = None, channel=None) -> dict | None:
     """가장 최근 발표된 성명서의 AI 요약이 없으면 만들어 저장하고 보낸다 (alerts.py가 10분마다)."""
     done = released_meetings(meetings, now)
     if not done:
@@ -268,6 +268,8 @@ def check_statement(meetings: list[date], send=None, log=None, now: datetime | N
         log.info(f"[FOMC 성명서] {d} 요약 · {ai['tone']} · 근거 미확인 {ai['dropped_points']}개 제외")
     if send:
         send(statement_telegram(d, ai) + (f"\n\n📊 {config.DASHBOARD_URL}" if config.DASHBOARD_URL else ""))
+    if channel:  # 내 채널: 대시보드 주소(사설) 대신 연준 원문 링크
+        channel(statement_telegram(d, ai) + f"\n\n🔗 {statement_url(d)}")
     return ai
 
 
@@ -373,7 +375,7 @@ def speech_telegram(s: dict) -> str:
     return "\n".join(lines)
 
 
-def check_speeches(send=None, log=None, max_new: int = 2) -> list[dict]:
+def check_speeches(send=None, log=None, max_new: int = 2, channel=None) -> list[dict]:
     """새 연설·증언을 최대 max_new개 분석해 저장 (alerts.py가 10분마다). 통화정책 관련만 텔레그램."""
     store = load_speeches()
     seen = {s["link"] for s in store}
@@ -393,6 +395,8 @@ def check_speeches(send=None, log=None, max_new: int = 2) -> list[dict]:
             log.info(f"[연준 발언] {s['speaker']} · 정책 관련 {s['policy_relevant']} · 점수 {s['stance']}")
         if send and s["policy_relevant"]:
             send(speech_telegram(s) + (f"\n🔗 {s['link']}"))
+        if channel and s["policy_relevant"]:
+            channel(speech_telegram(s) + f"\n🔗 {s['link']}")
     return done
 
 

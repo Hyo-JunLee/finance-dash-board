@@ -10,9 +10,11 @@
    (이 세 항목은 1)의 이례적 변동 점검에서 뺀다)
 4) 🏛️ FOMC 성명서 변화 요약 · 🗣️ 연준 인사 발언 판정 (data/fed_comms.py): 새로 나오면 claude -p 로 정리 → 화면·텔레그램
 5) 📝 주간 채권·매크로 리뷰 (data/weekly_review.py): 토요일 09:00(KST) 이후 그 주 초안 작성 → 화면·텔레그램·collected/weekly/
+※ 4)·5)는 TELEGRAM_CHANNEL_ID(내 채널)가 있으면 채널에도 올림 (대시보드 주소 없이)
 
   python alerts.py            # 점검 후 보냄
   python alerts.py --test     # 테스트 메시지 1건
+  python alerts.py --test-channel  # 내 채널(TELEGRAM_CHANNEL_ID)에 테스트 메시지 1건
   python alerts.py --chat-id  # 봇에게 말을 건 내 채팅 id 찾기
 """
 import json
@@ -37,10 +39,18 @@ RATE_KEYS = {"us2y", "us10y", "us2s10s"}
 DASHBOARD_URL = config.DASHBOARD_URL  # 휴대폰에서 바로 열 주소 (.env, 예: Tailscale 주소)
 
 
-def send(text: str) -> None:
+def send(text: str, chat_id: str | None = None) -> None:
     r = requests.post(f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/sendMessage", timeout=15,
-                      data={"chat_id": config.TELEGRAM_CHAT_ID, "text": text, "disable_web_page_preview": "true"})
+                      data={"chat_id": chat_id or config.TELEGRAM_CHAT_ID, "text": text, "disable_web_page_preview": "true"})
     r.raise_for_status()
+
+
+def send_channel(text: str) -> None:
+    """내 채널(TELEGRAM_CHANNEL_ID)에 올림. 실패해도 개인 알림·저장은 그대로 (로그만)."""
+    try:
+        send(text, config.TELEGRAM_CHANNEL_ID)
+    except Exception as e:
+        log.warning(f"채널 전송 실패: {e}")
 
 
 def alert_text(snap: dict) -> str:
@@ -89,6 +99,10 @@ def main() -> int:
                for u in r.get("result", []) if "message" in u}
         print(ids or "봇에게 아무 메시지나 먼저 보낸 뒤 다시 실행하세요")
         return 0
+    if "--test-channel" in sys.argv and telegram and config.TELEGRAM_CHANNEL_ID:
+        send(f"✅ 시황 대시보드 채널 연결 확인 ({datetime.now():%m/%d %H:%M})", config.TELEGRAM_CHANNEL_ID)
+        print("채널에 테스트 메시지를 보냈습니다")
+        return 0
     if "--test" in sys.argv and telegram:
         send(f"✅ 시황 대시보드 알림 연결 확인 ({datetime.now():%m/%d %H:%M})" + (f"\n📊 {DASHBOARD_URL}" if DASHBOARD_URL else ""))
         print("테스트 메시지를 보냈습니다")
@@ -115,14 +129,16 @@ def main() -> int:
     try:  # 🏛️ FOMC 성명서 비교 요약 · 🗣️ 연준 인사 발언 판정 (data/fed_comms.py)
         from data import fed_comms
         from data.macro_regime import fomc_meetings
-        fed_comms.check_statement(fomc_meetings(), send=send if telegram else None, log=log)
-        fed_comms.check_speeches(send=send if telegram else None, log=log)
+        channel = send_channel if telegram and config.TELEGRAM_CHANNEL_ID else None
+        fed_comms.check_statement(fomc_meetings(), send=send if telegram else None, log=log, channel=channel)
+        fed_comms.check_speeches(send=send if telegram else None, log=log, channel=channel)
     except Exception as e:
         log.exception(f"연준 커뮤니케이션 점검 실패: {e}")
         failed = True
     try:  # 📝 주간 채권·매크로 리뷰 (토요일 09:00 이후, data/weekly_review.py)
         from data.weekly_review import check_and_run as weekly_review
-        weekly_review(send=send if telegram else None, log=log)
+        weekly_review(send=send if telegram else None, log=log,
+                      channel=send_channel if telegram and config.TELEGRAM_CHANNEL_ID else None)
     except Exception as e:
         log.exception(f"주간 리뷰 실패: {e}")
         failed = True
