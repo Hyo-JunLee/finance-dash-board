@@ -84,6 +84,116 @@ def _regime() -> None:
             st.caption("규칙 기반 판단 (AI 아님) · 매달 갱신 (CFNAI는 약 3주 늦게, PCE는 다음 달 말 발표)")
 
 
+def _path_change(today) -> None:
+    """📈 시장 금리 경로의 변화: 오늘·1주 전·1개월 전 경로 비교 + 고정 회의 3개의 일별 이력."""
+    from data.fedwatch import path_compare
+    try:
+        pc = path_compare(today)
+    except Exception as e:
+        st.caption(f"금리 경로 이력을 불러오지 못했습니다: {str(e)[:80]}")
+        return
+    snap, daily, asof = pc["snap"], pc["daily"], pc["asof"]
+    if snap.empty:
+        return
+    st.markdown("**📈 시장이 반영한 금리 경로의 변화** · 지표·발언 뒤 기대가 어느 쪽으로 움직였나")
+    notes = []
+    for label in ("1주 전", "1개월 전"):
+        both = snap[["오늘", label]].dropna()
+        if both.empty:
+            continue
+        # 약 6개월 뒤 회의 기준 (맨 끝 월물은 거래가 적어 잡음이 큼)
+        far = min(both.index, key=lambda d: abs((d - today).days - 180))
+        d = (both.at[far, "오늘"] - both.at[far, label]) * 100
+        near = (both.iloc[0]["오늘"] - both.iloc[0][label]) * 100
+        tone = "상향 (매파적 재평가)" if d >= 3 else "하향 (비둘기파적 재평가)" if d <= -3 else "거의 그대로"
+        notes.append(f"{label} 대비: {far:%y/%m} 회의 후 금리 기대 **{d:+.0f}bp** → 경로 {tone} · 다음 회의 {near:+.0f}bp")
+    if notes:
+        st.markdown("  \n".join(notes))
+    l, r = st.columns(2, gap="large")
+    lab = [f"{d:%y/%m}" for d in snap.index]
+    with l:
+        cols = {f"{k} ({asof[k]:%m/%d})" if asof.get(k) else k: pd.Series(snap[k].values, index=lab) for k in snap}
+        show_chart(line_chart(cols, "회의별 '회의 후 시장 금리' — 오늘 vs 1주·1개월 전", unit="%"))
+    with r:
+        recent = daily[daily.index >= pd.Timestamp(today) - pd.DateOffset(months=3)]
+        show_chart(line_chart({f"{d:%y/%m/%d} 회의 후": recent[d].dropna() for d in recent.columns},
+                              "고정 회의별 기대 금리 추이 (최근 3개월)", unit="%"))
+    st.caption("각 날짜의 30일 연방기금금리 선물 종가로 그날의 경로를 다시 계산 (위 확률표와 같은 방식, 지연 시세) · "
+               "선이 위로 가면 시장이 금리를 더 높게(인하 기대 축소·인상 기대 확대) 보게 됐다는 뜻")
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _fed_events(today) -> list[dict]:
+    from data.fed_comms import upcoming_events
+    return upcoming_events(10, today)
+
+
+def _fed_comms(today) -> None:
+    """🗣️ 연준 커뮤니케이션: FOMC 성명서 비교 + 연준 인사 발언 (AI 요약은 alerts.py가 미리 만들어 둔 것)."""
+    import plotly.graph_objects as go
+    from data import fed_comms as fc
+    from data.macro_regime import fomc_meetings
+    from ui import SERIES_COLORS, _base_layout, fomc_summary_html, speech_cards_html
+    st.markdown("**🗣️ 연준 커뮤니케이션** · 성명서에서 무엇이 바뀌었나, 연준 인사들은 어느 쪽으로 기울었나")
+    meetings = fomc_meetings()
+    t_stmt, t_speech = st.tabs(["📜 FOMC 성명서 비교", "🎙️ 연준 인사 발언"])
+    with t_stmt:
+        released = fc.released_meetings(meetings)[-8:]
+        if not released:
+            st.caption("성명서를 찾지 못했습니다.")
+        else:
+            pick = st.selectbox("회의", list(reversed(released)), format_func=lambda d: f"{d:%Y-%m-%d} 결정",
+                                key="fomc_pick", label_visibility="collapsed")
+            view = fc.build_statement_view(pick, meetings)
+            if view:
+                st.html(fomc_summary_html(view))
+                st.caption(f"출처: [연준 보도자료]({fc.statement_url(pick)}) · 비교는 코드로 단어 단위 (AI 아님) · AI 요약은 "
+                           "새 성명서가 나오면 10분 안에 만들어 텔레그램으로도 보냄 (그 전 회의는 비교만)")
+            else:
+                st.caption("성명서 원문을 불러오지 못했습니다.")
+    with t_speech:
+        bo = fc.blackout(meetings, today)
+        if bo:
+            start, end, dec = bo
+            if start <= today <= end:
+                st.info(f"🤫 지금은 블랙아웃 기간 ({start:%m/%d}~{end:%m/%d}, {dec:%m/%d} FOMC) — 연준 인사들이 통화정책 관련 "
+                        "공개 발언을 하지 않는 기간이라 발언 공백은 정상임")
+            else:
+                st.caption(f"다음 블랙아웃: {start:%m/%d}~{end:%m/%d} ({dec:%m/%d} FOMC)")
+        try:
+            ev = _fed_events(today)
+        except Exception:
+            ev = []
+        if ev:
+            lines = []
+            for x in ev[:6]:
+                d = x["time"] or x["date"]
+                when = f"{d:%m/%d}({'월화수목금토일'[d.weekday()]})" + (f" {x['time']:%H:%M}" if x["time"] else "")
+                lines.append(f"- {when} · **{x['speaker']}** · {x['kind']} — {x['topic']}")
+            st.markdown("**예정된 연설·증언 (한국 시각)**\n" + "\n".join(lines))
+        speeches = sorted(fc.load_speeches(), key=lambda s: s["time"], reverse=True)
+        scored = [s for s in speeches if s["policy_relevant"] and not s.get("stance_unverified")]
+        if scored:
+            fig = go.Figure()
+            people = list(dict.fromkeys(s["speaker"] for s in reversed(scored)))
+            palette = SERIES_COLORS + ["#c678dd", "#e5c07b", "#56b6c2", "#be5046", "#98c379", "#d19a66", "#61afef"]
+            for name, color in zip(people, palette * 2):
+                pts = [s for s in scored if s["speaker"] == name]
+                fig.add_scatter(x=[pd.Timestamp(s["time"]) for s in pts], y=[s["stance"] for s in pts], name=name,
+                                mode="markers", marker=dict(size=11, color=color, line=dict(width=1, color="#111")),
+                                text=[s["headline"] for s in pts], hovertemplate="%{text}<extra>" + name + "</extra>")
+            fig = _base_layout(fig, "연준 인사별 정책 성향 (AI 판정, +2 강한 매파 ~ −2 강한 비둘기파)", "", 260, legend=True)
+            fig.update_yaxes(range=[-2.5, 2.5], tickvals=[-2, -1, 0, 1, 2],
+                             ticktext=["강한 비둘기", "비둘기", "중립", "매파", "강한 매파"])
+            show_chart(fig)
+        if speeches:
+            st.html(speech_cards_html(speeches[:8]))
+            st.caption("출처: 연준 이사회 연설·증언 RSS (이사 = 모두 FOMC 상시 투표권자, 지역 연은 총재는 아직 미포함) · AI가 원문을 "
+                       "읽고 판정, 근거 인용문이 원문에 그대로 있는지 코드로 확인 (확인 안 되면 점수 보류) · 10분마다 새 연설 점검")
+        else:
+            st.caption("아직 분석된 연설이 없습니다 (alerts.py가 10분마다 새 연설을 분석).")
+
+
 st.html(RELEASE_CSS)  # 카드 배지·발표 현황 보드 공용 스타일
 @st.fragment(run_every="60s")  # 1분마다 다시 그림: 발표 시간대엔 2분 캐시라 ⚡속보가 바로 반영, 그 밖엔 캐시 그대로라 가벼움
 def _body() -> None:
@@ -142,6 +252,7 @@ def _body() -> None:
                        "나눔 · CME 내부 데이터와 소수점 차이가 날 수 있고, 먼 월물은 거래가 적어 덜 정확 · 누적 = 이번 달 시장 금리 대비")
         else:
             st.caption(f"연방기금금리 선물을 불러오지 못했습니다: {fw_err[:80] or '데이터 없음'}")
+        _path_change(today)
         l, r = st.columns(2)
         with l:
             show_chart(line_chart({"기준금리 상단": clip(upper), "기준금리 하단": clip(lower), "2년물": clip(y2)},
@@ -153,6 +264,16 @@ def _body() -> None:
         if meetings:
             st.caption("**FOMC 일정 (결정일)** · " + " · ".join(f"{d:%y/%m/%d}" for d in meetings)
                        + " · 출처: federalreserve.gov · 수익률 곡선·장단기 금리차는 채권 화면")
+        st.markdown("**🌐 주요 중앙은행** · 정책금리와 다음 결정일")
+        from data.central_banks import meetings as cb_meetings, policy_rates
+        from ui import central_bank_html
+        try:
+            st.html(central_bank_html(policy_rates(), cb_meetings(), today))
+            st.caption("출처: FRED(연준·ECB 예금금리) · 영란은행 통계 · 일본은행 통계(무담보 콜금리 → 0.25%p 단위로 정책 목표 추정) "
+                       "· 한국은행 · 일정은 각 중앙은행 공식 페이지 (결정 발표일, 현지 날짜) · 주요국 국채 금리는 채권 화면 🌍 탭")
+        except Exception as e:
+            st.caption(f"중앙은행 정보를 불러오지 못했습니다: {str(e)[:80]}")
+        _fed_comms(today)
 
     # ── 물가 ─────────────────────────────────────────────
     with tabs[1]:

@@ -22,6 +22,38 @@ st.caption(f"조회 시각 {datetime.now():%Y-%m-%d %H:%M} · 미국: 재무부�
            "· 금리 변화 단위 bp(0.01%p)")
 render_bond_briefs()  # 맨 위 원문 박스: 미 국채(아침) | 국고채(마감)
 
+
+def _weekly_review() -> None:
+    """📝 주간 채권·매크로 리뷰 (매주 토요일 09:00 이후 AI 초안, 주말엔 펼쳐서)."""
+    from data import weekly_review as wr
+    from data.hyperliquid import is_weekend
+    store = wr.load()
+    if not store:
+        return
+    weeks = sorted(store, reverse=True)
+    latest = pd.Timestamp(weeks[0]).date()
+    with st.expander(f"📝 주간 채권·매크로 리뷰 · {latest - pd.Timedelta(days=4):%m/%d}~{latest:%m/%d} "
+                     "(매주 토요일 아침 AI 초안)", expanded=is_weekend()):
+        pick = weeks[0]
+        if len(weeks) > 1:
+            pick = st.selectbox("주", weeks, format_func=lambda w: f"{pd.Timestamp(w) - pd.Timedelta(days=4):%m/%d}~"
+                                f"{pd.Timestamp(w):%m/%d} 주", key="wr_pick", label_visibility="collapsed")
+        fri = pd.Timestamp(pick).date()
+        r = store[pick]
+        md = wr.markdown(fri, r)
+        # 제목 줄은 expander 제목과 겹쳐 생략, 섹션 제목은 화면에서만 작게 (파일은 그대로)
+        st.markdown(md.split("\n", 1)[1].replace("\n## ", "\n##### "))
+        c1, c2 = st.columns([1, 3], vertical_alignment="center")
+        c1.download_button("✏️ 편집용 .md 받기", md, file_name=f"weekly_review_{pick}.md", mime="text/markdown",
+                           key="wr_dl")
+        c2.caption(f"원본 파일: collected/weekly/{pick}.md · 숫자는 코드가 모은 값만 쓰도록 입력과 대조 검증"
+                   + ("" if r.get("have_friday", True) else " · ⚠️ 작성 시점에 재무부 금요일 종가 미반영"))
+        with st.expander("AI에 넘긴 숫자 (근거)"):
+            st.code(r.get("facts", ""), language=None)
+
+
+_weekly_review()
+
 CHANGE_WINDOWS = {"1주": pd.DateOffset(weeks=1), "1개월": pd.DateOffset(months=1), "3개월": pd.DateOffset(months=3),
                   "YTD": "YTD", "1년": pd.DateOffset(years=1)}
 CHART_YEARS = {"1년": 1, "3년": 3, "5년": 5, "10년": 10}
@@ -324,7 +356,45 @@ if _events:
 st.caption("금리 카드: 재무부 종가 + CNBC 실시간 (시각만 = 실시간) · 실질금리·BEI는 재무부 종가 · "
            "막대 = 1년 최저\\~최고 중 현재 위치 · 기간 변화는 bp")
 
-tabs = st.tabs(["🧩 곡선 분해", "↕️ 곡선 움직임", "🏦 국채 입찰", "💧 연준 유동성", "🇰🇷 한국 국채"])
+
+def _global_rates() -> None:
+    """🌍 주요국 국채 금리판: 2·10·30년 + 변화, 10년물 비교, 유로존·대서양 금리차, 일본 초장기물."""
+    from data import global_rates as gr
+    from ui import global_yield_html
+    try:
+        q, hist = gr.quotes(), gr.history()
+    except Exception as e:
+        st.warning(f"주요국 금리를 불러오지 못했습니다: {str(e)[:80]}")
+        return
+    l, r = st.columns([3, 2], vertical_alignment="bottom")
+    l.markdown("**🌍 주요국 국채 금리** · 금리 옆 숫자 = 선택한 기간 변화 (빨강 = 금리 상승)")
+    window = r.segmented_control("변화 기간", ["1일", "1주", "1개월", "YTD"], default="1일", key="gy_window",
+                                 label_visibility="collapsed") or "1일"
+    st.html(global_yield_html(gr.table(q, hist), window))
+    st.caption("출처: CNBC 시세 (나라별 시장 시간 기준, 시각 표시) · 1일 = 전일 종가 대비, 1주·1개월·YTD = 그날 이전 마지막 종가 대비 "
+               "· 유럽·일본은 그 나라 장이 끝나면 다음 날 개장까지 값이 멈춤")
+    yrs = {"6개월": 0.5, "1년": 1, "2년": 2}[st.segmented_control("차트 기간", ["6개월", "1년", "2년"], default="1년",
+                                                                key="gy_years") or "1년"]
+    start = pd.Timestamp.now() - pd.DateOffset(months=int(yrs * 12))
+    cut = lambda s: s[s.index >= start]
+    l, r = st.columns(2, gap="large")
+    with l:
+        show_chart(line_chart({c: cut(gr.series(hist, q, c, "10Y")) for c in gr.COUNTRIES}, "주요국 10년물", unit="%"))
+    with r:
+        show_chart(line_chart({k: cut(v) for k, v in gr.spreads(hist, q).items()}, "금리차 (bp)", unit="bp", decimals=0))
+        st.caption("미국−독일: 미국 금리가 상대적으로 얼마나 높은지 (달러·유로 흐름과 연결) · 이탈리아·프랑스−독일: 유로존 재정 위험 "
+                   "프리미엄 (벌어지면 재정 불안)")
+    l, r = st.columns(2, gap="large")
+    with l:
+        show_chart(line_chart({f"일본 {t}": cut(gr.series(hist, q, "일본", t)) for t in gr.TENORS}, "일본 국채 (초장기물 수급 확인)",
+                              unit="%"))
+        st.caption("일본 30년물은 생보사·연기금 수요 약화와 BOJ 국채 매입 축소로 변동이 커졌고, 일본 투자자의 해외 채권 수요를 "
+                   "통해 미국·유럽 장기금리에도 영향을 줄 수 있음")
+    with r:
+        show_chart(line_chart({c: cut(gr.series(hist, q, c, "30Y")) for c in ["미국", "영국", "독일", "일본"]},
+                              "주요국 30년물 (장기물 동조화)", unit="%"))
+
+tabs = st.tabs(["🧩 곡선 분해", "↕️ 곡선 움직임", "🌍 글로벌 금리", "🏦 국채 입찰", "💧 연준 유동성", "🇰🇷 한국 국채"])
 
 # ── 1. 곡선 분해 ─────────────────────────────────────
 with tabs[0]:
@@ -515,6 +585,9 @@ with tabs[1]:
 
 # ── 3. 국채 입찰 ─────────────────────────────────────
 with tabs[2]:
+    _global_rates()
+
+with tabs[3]:
     with st.spinner("입찰 결과 불러오는 중..."):
         auc = b.auctions()
     upcoming = auc[auc["평가"] == "예정"].sort_values("입찰일")
@@ -566,7 +639,7 @@ with tabs[2]:
                               f"{term} 낙찰 비중", unit="%", decimals=1))
 
 # ── 4. 연준 유동성 ───────────────────────────────────
-with tabs[3]:
+with tabs[4]:
     liq = b.fed_liquidity()
     last, prev = liq.iloc[-1], liq.iloc[-2]
     cols = st.columns(5)
@@ -592,7 +665,7 @@ with tabs[3]:
     st.caption("순유동성은 시장에서 널리 쓰는 근사 지표입니다. 위험자산과의 동행은 기간에 따라 달라 인과관계로 해석하면 안 됩니다.")
 
 # ── 5. 한국 국채 (KRX 국채전문유통시장) ─────────────────
-with tabs[4]:
+with tabs[5]:
     import config as _cfg
 
     if not _cfg.KRX_API_KEY:

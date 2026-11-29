@@ -89,3 +89,72 @@ def fedwatch(today: date | None = None) -> list[dict]:
     from data.macro_regime import fomc_meetings
     today = today or date.today()
     return meeting_probs(futures_rates(today), fomc_meetings(), today)
+
+
+# ── 시장 금리 경로의 변화 (과거 선물 가격으로 그날의 경로를 다시 계산) ─────────
+@st.cache_data(ttl=3600, show_spinner=False)
+def futures_history(today: date, months_back: int = 3, n: int = 13) -> pd.DataFrame:
+    """일별 '그 달 평균 실효금리 기대' (열 = (연, 월), 값 = 100 − 종가). months_back개월 전 달부터 n개월치 월물."""
+    y0, m0 = today.year + (today.month - 1 - months_back) // 12, (today.month - 1 - months_back) % 12 + 1
+    months = _months(date(y0, m0, 1), n + months_back)
+    syms = {_symbol(y, m): (y, m) for y, m in months}
+    df = yf.download(list(syms), period=f"{months_back + 1}mo", progress=False, auto_adjust=False)["Close"]
+    if isinstance(df, pd.Series):
+        df = df.to_frame(next(iter(syms)))
+    df = df[[s for s in syms if s in df]].dropna(how="all")
+    if df.empty:
+        raise RuntimeError("Yahoo 연방기금금리 선물 이력 빈 응답")
+    out = 100 - df
+    out.columns = [syms[c] for c in out.columns]
+    out.index = pd.to_datetime(out.index).tz_localize(None).normalize()
+    return out
+
+
+def rates_on(hist: pd.DataFrame, day: date) -> dict:
+    """그날(또는 그 전 마지막 거래일) 기준 {(연, 월): 시장 금리}, 그날이 속한 달부터."""
+    rows = hist[hist.index <= pd.Timestamp(day)]
+    if rows.empty:
+        return {}
+    filled = rows.ffill().iloc[-1]
+    return {ym: float(v) for ym, v in filled.items() if pd.notna(v) and ym >= (day.year, day.month)}
+
+
+def path_on(hist: pd.DataFrame, meetings: list[date], day: date) -> dict[date, float]:
+    """그날 시장이 반영한 {회의 결정일: 회의 후 금리}."""
+    return {r["날짜"]: r["후"] for r in meeting_probs(rates_on(hist, day), meetings, day)}
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def path_compare(today: date | None = None) -> dict:
+    """오늘·1주 전·1개월 전의 회의별 '회의 후 시장 금리' + 고정 회의 3개의 일별 이력.
+
+    {"snap": DataFrame(행 = 오늘 이후 회의, 열 = 오늘/1주 전/1개월 전), "daily": DataFrame(행 = 날짜, 열 = 회의),
+     "asof": {열 이름: 실제 기준 거래일}}
+    """
+    from data.macro_regime import fomc_meetings
+    today = today or date.today()
+    meetings = fomc_meetings()
+    hist = futures_history(today)
+    upcoming = [d for d in meetings if d >= today]
+    snaps, asof = {}, {}
+    for label, day in (("오늘", today), ("1주 전", today - pd.Timedelta(days=7)),
+                       ("1개월 전", (pd.Timestamp(today) - pd.DateOffset(months=1)).date())):
+        day = day if isinstance(day, date) else day.date()
+        p = path_on(hist, meetings, day)
+        snaps[label] = {d: p.get(d) for d in upcoming}
+        rows = hist[hist.index <= pd.Timestamp(day)]
+        asof[label] = rows.index[-1].date() if len(rows) else None
+    snap = pd.DataFrame(snaps).dropna(how="all")
+    snap = snap[snap["오늘"].notna()]
+    # 고정 회의: 다음 회의, 약 3개월 뒤, 약 6개월 뒤 (그 시점에 선물 가격이 있는 것만)
+    targets = []
+    for k in (0, 90, 180):
+        cand = [d for d in snap.index if (d - today).days >= k]
+        if cand and cand[0] not in targets:
+            targets.append(cand[0])
+    daily = {}
+    for ts in hist.index:
+        day = ts.date()
+        p = path_on(hist, meetings, day)
+        daily[ts] = {d: p.get(d) for d in targets}
+    return {"snap": snap, "daily": pd.DataFrame(daily).T.sort_index(), "asof": asof}

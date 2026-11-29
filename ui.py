@@ -1050,3 +1050,148 @@ def fedwatch_html(rows: list[dict], today, current_upper: float) -> str:
             f'<div class="fw-num">{r["후"]:.2f}%<div class="fw-sub">회의 {r["변화bp"]:+.0f}bp</div></div>'
             f'<div class="fw-num">{r["누적bp"]:+.0f}bp</div></div>')
     return FEDWATCH_CSS + "".join(out) + "</div>"
+
+
+# ── 🌍 주요국 국채 금리판 · 🌐 주요 중앙은행 ─────────────────────
+GRID_CSS = """<style>
+.gy { font-size:.86rem; overflow-x:auto; }
+.gy table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.gy th { font-size:.72rem; font-weight:500; opacity:.55; text-align:right; padding:.25rem .5rem; }
+.gy th:first-child, .gy td:first-child { text-align:left; }
+.gy td { text-align:right; padding:.42rem .5rem; border-top:1px solid rgba(255,255,255,.07); white-space:nowrap; }
+.gy .lv { font-weight:600; } .gy .ch { font-size:.76rem; margin-left:.35rem; }
+.gy .sub { font-size:.7rem; opacity:.5; }
+</style>"""
+
+
+def _bp_html(v, up_is_red: bool = True) -> str:
+    if v is None or pd.isna(v):
+        return '<span class="ch sub">-</span>'
+    color = (UP_COLOR if v > 0 else DOWN_COLOR) if round(v) != 0 else "inherit"
+    return f'<span class="ch" style="color:{color}">{v:+.0f}bp</span>'
+
+
+def global_yield_html(tbl: pd.DataFrame, window: str) -> str:
+    """나라별 2·10·30년 금리 + 선택 기간 변화(bp) + 2s10s + 최근 시각."""
+    from data.global_rates import COUNTRIES, FLAGS, TENORS
+    head = "".join(f"<th>{t}</th>" for t in TENORS)
+    rows = []
+    for c in COUNTRIES:
+        sub = tbl[tbl["나라"] == c].set_index("만기")
+        if sub.empty:
+            continue
+        cells = []
+        for t in TENORS:
+            if t in sub.index:
+                cells.append(f'<td><span class="lv">{sub.at[t, "금리"]:.2f}%</span>{_bp_html(sub.at[t, window])}</td>')
+            else:
+                cells.append('<td class="sub">-</td>')
+        s210 = (sub.at["10Y", "금리"] - sub.at["2Y", "금리"]) * 100 if {"2Y", "10Y"} <= set(sub.index) else None
+        t = sub["시각"].dropna().max()
+        rows.append(f'<tr><td>{FLAGS[c]} {c}</td>{"".join(cells)}'
+                    f'<td>{f"{s210:+.0f}bp" if s210 is not None else "-"}</td>'
+                    f'<td class="sub">{f"{t:%m/%d %H:%M}" if pd.notna(t) else "-"}</td></tr>')
+    return (GRID_CSS + f'<div class="gy"><table><tr><th>나라</th>{head}<th>10Y−2Y</th><th>시각(KST)</th></tr>'
+            + "".join(rows) + "</table></div>")
+
+
+def central_bank_html(rates: list[dict], meetings: dict, today) -> str:
+    """중앙은행별 정책금리 · 직전 변경 · 다음 회의 D-day."""
+    from data.central_banks import next_meeting
+    flags = {"연준": "🇺🇸", "ECB": "🇪🇺", "BOE": "🇬🇧", "BOJ": "🇯🇵", "한은": "🇰🇷"}
+    rows = []
+    for r in rates:
+        name = r["은행"]
+        if r["변경일"] is not None and r["변경폭"]:
+            step = r["변경폭"] * 100
+            color = UP_COLOR if step > 0 else DOWN_COLOR
+            last = (f'<span style="color:{color}">{"인상" if step > 0 else "인하"} {abs(step):.0f}bp</span>'
+                    f' <span class="sub">{r["변경일"]:%y/%m/%d}</span>')
+        else:
+            last = '<span class="sub">-</span>'
+        nxt = next_meeting(meetings.get(name, []), today)
+        if nxt:
+            d = (nxt - today).days
+            nxt_s = (f'{nxt:%y/%m/%d}({"월화수목금토일"[nxt.weekday()]}) '
+                     f'<b>{"오늘" if d == 0 else f"D-{d}"}</b>' if d <= 7 else
+                     f'{nxt:%y/%m/%d}({"월화수목금토일"[nxt.weekday()]}) D-{d}')
+        else:
+            nxt_s = '<span class="sub">일정 미발표</span>'
+        rows.append(f'<tr><td>{flags.get(name, "")} {name}</td><td><span class="lv">{r["금리"]}</span>'
+                    f'<div class="sub">{html.escape(r["출처"])}</div></td><td>{last}</td><td>{nxt_s}</td></tr>')
+    return (GRID_CSS + '<div class="gy"><table><tr><th>중앙은행</th><th>정책금리</th><th>직전 변경</th><th>다음 결정</th></tr>'
+            + "".join(rows) + "</table></div>")
+
+
+# ── 🗣️ 연준 커뮤니케이션 (FOMC 성명서 비교 · 연준 인사 발언) ─────────────
+FED_CSS = """<style>
+.fc-box { border:1px solid rgba(255,255,255,.1); border-radius:10px; padding:.9rem 1rem; margin:.3rem 0 .6rem; }
+.fc-head { font-weight:700; font-size:.98rem; margin-bottom:.45rem; }
+.fc-tone { display:inline-block; font-size:.72rem; font-weight:700; padding:.08rem .5rem; border-radius:999px; margin-right:.4rem;
+           vertical-align:middle; color:#fff; }
+.fc-pt { margin:.35rem 0; font-size:.88rem; line-height:1.55; }
+.fc-ev { font-size:.74rem; opacity:.55; font-style:italic; margin-left:1.1rem; }
+.fc-sub { font-size:.74rem; opacity:.55; }
+.fc-diff { font-size:.86rem; line-height:1.7; }
+.fc-diff p { margin:.2rem 0 .7rem; }
+.fc-diff del { color:#e66767; text-decoration:line-through; background:rgba(230,103,103,.10); }
+.fc-diff ins { color:#3ecf8e; text-decoration:none; background:rgba(62,207,142,.12); font-weight:600; }
+.fc-chip { display:inline-block; font-size:.72rem; padding:.05rem .45rem; border-radius:6px; margin:.1rem .25rem .1rem 0;
+           background:rgba(255,255,255,.06); }
+.fc-card { border-top:1px solid rgba(255,255,255,.08); padding:.7rem 0; }
+.fc-card details summary { cursor:pointer; font-size:.76rem; opacity:.65; margin-top:.3rem; }
+.fc-q { font-size:.78rem; margin:.3rem 0 .3rem .6rem; }
+.fc-q .en { opacity:.6; font-style:italic; }
+</style>"""
+TONE_COLOR = {"매파적": "#c94a4a", "다소 매파적": "#e08a5a", "중립": "rgba(255,255,255,.28)",
+              "다소 비둘기파적": "#5a9be0", "비둘기파적": "#2f6fc4"}
+STANCE_COLOR = {2: "#c94a4a", 1: "#e08a5a", 0: "rgba(255,255,255,.28)", -1: "#5a9be0", -2: "#2f6fc4"}
+
+
+def fomc_summary_html(view: dict) -> str:
+    e = html.escape
+    ai = view.get("ai")
+    out = [FED_CSS]
+    if ai:
+        pts = "".join(f'<div class="fc-pt">• {e(p["what"])} {e(p["meaning"])}'
+                      f'<div class="fc-ev">“{e(p["evidence"])}”</div></div>' for p in ai["points"])
+        dis = f'<div class="fc-pt">• <b>반대표</b>: {e(ai["dissent"])}</div>' if ai.get("dissent") else ""
+        made = pd.Timestamp(ai["generated_at"])
+        dropped = f" · 확인 안 된 {ai['dropped_points']}줄 제외" if ai.get("dropped_points") else ""
+        out.append(f'<div class="fc-box"><div class="fc-head"><span class="fc-tone" style="background:'
+                   f'{TONE_COLOR.get(ai["tone"], "#666")}">{e(ai["tone"])}</span>{e(ai["headline"])}</div>{pts}{dis}'
+                   f'<div class="fc-sub">AI 요약 · {made:%m/%d %H:%M} · 근거 표현(이탤릭)은 성명서 원문에 있는지 코드로 확인함'
+                   f'{dropped}</div></div>')
+    if view.get("diff"):
+        prev = view["prev"]["date"]
+        out.append(f'<div class="fc-sub">직전 성명서({prev}) 대비 · <span style="color:#e66767">취소선 = 삭제</span> · '
+                   f'<span style="color:#3ecf8e">초록 = 추가</span></div><div class="fc-diff">{view["diff"]}</div>')
+    vote = view["cur"].get("vote") or []
+    if vote:
+        out.append('<div class="fc-sub">표결</div>' + "".join(f'<div class="fc-pt">{e(v)}</div>' for v in vote))
+    return "".join(out)
+
+
+def speech_cards_html(items: list[dict]) -> str:
+    from data.fed_comms import STANCE_LABEL
+    e = html.escape
+    out = [FED_CSS]
+    for s in items:
+        t = pd.Timestamp(s["time"])
+        if s["policy_relevant"] and not s.get("stance_unverified"):
+            badge = (f'<span class="fc-tone" style="background:{STANCE_COLOR[s["stance"]]}">'
+                     f'{STANCE_LABEL[s["stance"]]} ({s["stance"]:+d})</span>')
+        elif s["policy_relevant"]:
+            badge = '<span class="fc-tone" style="background:#555">판정 보류 (근거 미확인)</span>'
+        else:
+            badge = '<span class="fc-tone" style="background:#444">통화정책 내용 적음</span>'
+        topics = "".join(f'<span class="fc-chip" title="{e(tp["view"])}">{e(tp["topic"])} '
+                         f'{"▲" if tp["stance"] > 0 else "▼" if tp["stance"] < 0 else "·"}</span>' for tp in s["topics"])
+        summ = "".join(f'<div class="fc-pt">• {e(x)}</div>' for x in s["summary"])
+        views = "".join(f'<div class="fc-pt"><b>{e(tp["topic"])}</b> · {e(tp["view"])}</div>' for tp in s["topics"])
+        quotes = "".join(f'<div class="fc-q">{e(q["ko"])}<div class="en">“{e(q["en"])}”</div></div>' for q in s["quotes"])
+        detail = (f'<details><summary>주제별 견해 · 원문 인용</summary>{views}{quotes}</details>' if views or quotes else "")
+        out.append(f'<div class="fc-card"><div class="fc-sub">{t:%m/%d}({"월화수목금토일"[t.weekday()]}) {t:%H:%M} · {e(s["speaker"])} · {e(s["kind"])} · '
+                   f'<a href="{e(s["link"])}" target="_blank">원문</a></div>'
+                   f'<div class="fc-head">{badge}{e(s["headline"])}</div>{topics}{summ}{detail}</div>')
+    return "".join(out)

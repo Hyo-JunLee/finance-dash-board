@@ -8,6 +8,8 @@
 2) 🧠 발표 해석 (data/release_insight.py): 중요 지표 발표 30분 뒤 한 번 claude -p 로 해석 → 화면·텔레그램
 3) 미 국채 2년·10년 큰 변동 (data/rate_alerts.py): 하루 ±8/12/16bp, 30분 ±4bp, 10Y−2Y 하루 ±6bp
    (이 세 항목은 1)의 이례적 변동 점검에서 뺀다)
+4) 🏛️ FOMC 성명서 변화 요약 · 🗣️ 연준 인사 발언 판정 (data/fed_comms.py): 새로 나오면 claude -p 로 정리 → 화면·텔레그램
+5) 📝 주간 채권·매크로 리뷰 (data/weekly_review.py): 토요일 09:00(KST) 이후 그 주 초안 작성 → 화면·텔레그램·collected/weekly/
 
   python alerts.py            # 점검 후 보냄
   python alerts.py --test     # 테스트 메시지 1건
@@ -109,6 +111,20 @@ def main() -> int:
         check_and_run(send=send if telegram else None, log=log)
     except Exception as e:
         log.exception(f"발표 해석 실패: {e}")
+        failed = True
+    try:  # 🏛️ FOMC 성명서 비교 요약 · 🗣️ 연준 인사 발언 판정 (data/fed_comms.py)
+        from data import fed_comms
+        from data.macro_regime import fomc_meetings
+        fed_comms.check_statement(fomc_meetings(), send=send if telegram else None, log=log)
+        fed_comms.check_speeches(send=send if telegram else None, log=log)
+    except Exception as e:
+        log.exception(f"연준 커뮤니케이션 점검 실패: {e}")
+        failed = True
+    try:  # 📝 주간 채권·매크로 리뷰 (토요일 09:00 이후, data/weekly_review.py)
+        from data.weekly_review import check_and_run as weekly_review
+        weekly_review(send=send if telegram else None, log=log)
+    except Exception as e:
+        log.exception(f"주간 리뷰 실패: {e}")
         failed = True
     return 1 if failed else 0
 
