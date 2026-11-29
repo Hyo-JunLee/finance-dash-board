@@ -63,7 +63,7 @@ streamlit run app.py        # http://localhost:8501
 
 - 수집기(3시간마다 CSV 누적 + 상태 점검 알림): `python collect.py`, 자동 실행 등록 `zsh scripts/install_collector.sh`
 - 대시보드 자동 실행(macOS 로그인 시): `zsh scripts/install_dashboard.sh`
-- AI 요약(오늘의 이슈·리서치 코멘트·바이사이드 관점, 하루 2회 08:30·16:00 — 맥이 꺼져 있었거나 인터넷 없이 실패하면 30분마다 따라잡기, 로그인된 Claude Code `claude -p` 사용 · 도구 없음 · 출처 id 검증): `python summarize.py`, 자동 실행 등록 `zsh scripts/install_summarizer.sh`
+- AI 요약(오늘의 이슈·리서치 코멘트·바이사이드 관점, 하루 2회 08:30·16:00 — 맥이 꺼져 있었거나 인터넷 없이 실패하면 10분마다 따라잡기, 로그인된 Claude Code `claude -p` 사용 · 도구 없음 · 출처 id 검증): `python summarize.py`, 자동 실행 등록 `zsh scripts/install_summarizer.sh`
 - 휴대폰 알림·발표 해석(이례적 변동 ⚡ 알림, 미 국채 2년·10년 큰 변동 알림(하루 ±8/12/16bp · 30분 ±4bp · 10Y−2Y 하루 ±6bp, 그 시각 발표 지표 함께), 🧠 발표 해석, 10분마다 점검·같은 항목은 하루 한 번, 해석은 `claude -p` 사용): `.env`에 `TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID` 입력 후 `python alerts.py --test`, 자동 실행 등록 `zsh scripts/install_alerts.sh`
 - 테스트: `pip install -r requirements-dev.txt && python -m pytest`
 

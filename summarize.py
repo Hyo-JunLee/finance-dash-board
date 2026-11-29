@@ -446,7 +446,7 @@ def wait_for_network(host: str = "t.me", timeout: int = 300) -> bool:
 
 
 SLOTS = ((8, 30), (16, 0))  # 정해진 실행 시각 (launchd StartCalendarInterval과 같게)
-CATCHUP_MAX_ATTEMPTS = 6    # 한 회차당 따라잡기 재시도 상한 (30분 간격 → 약 3시간)
+CATCHUP_MAX_ATTEMPTS = 6    # 한 회차당 따라잡기 재시도 상한 (인터넷 연결된 시도만 셈, 10분 간격 → 약 1시간)
 CATCHUP_STATE = config.CACHE_DIR / "summarize_catchup.json"
 
 
@@ -492,7 +492,7 @@ def _catchup_attempts(slot: datetime, add: int = 0) -> int:
 
 def main() -> int:
     """기본: 가장 최근 회차의 작업을 모두 실행.
-    --catchup: 그 회차에 아직 성공하지 못한 작업만 실행 (launchd가 정시 + 30분마다 호출 — 맥이 꺼져 있거나
+    --catchup: 그 회차에 아직 성공하지 못한 작업만 실행 (launchd가 정시 + 10분마다 호출 — 맥이 꺼져 있거나
     인터넷 없이 깨어나 정시 실행이 실패해도 연결되면 따라잡는다). 할 일이 없으면 조용히 끝낸다."""
     slot = due_slot(datetime.now())
     jobs = slot_jobs(slot)
