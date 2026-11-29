@@ -181,7 +181,8 @@ def _fed(mon: date, fri: date) -> list[str]:
         t = datetime.fromisoformat(s["time"]).replace(tzinfo=KST).astimezone(NY).date()
         if mon <= t <= fri and s["policy_relevant"]:
             score = "판정 보류" if s.get("stance_unverified") else fc.STANCE_LABEL[s["stance"]]
-            out.append(f"{s['speaker']} {s['kind']}({t:%m/%d}, {score}): {s['headline']}")
+            out.append(f"{s.get('speaker_ko') or s['speaker']} {s['kind']}({t:%m/%d}, {score}): {s['headline']}"
+                       + (f" / 함의: {s['implication']}" if s.get("implication") else ""))
     return out
 
 

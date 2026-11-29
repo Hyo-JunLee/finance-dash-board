@@ -74,11 +74,12 @@ def parse_statement(page: str) -> dict:
     """{'paras': 성명서 문단, 'vote': 표결 문단들}. 'approved the following statement' 이후 ~ 'Implementation Note' 전."""
     paras = _article(page)
     start = next((i for i, p in enumerate(paras) if "following statement" in p), -1)
+    tally = re.search(r"by an? (?:unanimous|\d+\s*\S\s*\d+) vote", paras[start]) if start >= 0 else None
     paras = paras[start + 1:]
     paras = [p for p in paras if not p.startswith("Implementation Note") and "For release at" not in p]
     vote = [p for p in paras if p.startswith("Voting for") or p.startswith("Voting against")]
     body = [p for p in paras if p not in vote]
-    return {"paras": body, "vote": vote}
+    return {"paras": body, "vote": vote, "tally": tally.group(0) if tally else ""}
 
 
 def statement(d: date) -> dict | None:
@@ -155,38 +156,84 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip().lower()
 
 
+_FRAC = re.compile(r"(?:(\d+)[-\u2010\u2011\u2013])?(\d+)/(\d+)")  # 하이픈 변형(‐ ‑ –)도
+
+
+def number_hints(text: str) -> str:
+    """원문의 분수 표기를 소수·bp로 환산한 목록 (예: '3-3/4' → 3.75, '1/4' → 0.25·25bp).
+    AI가 '3.75%', '25bp'로 바꿔 써도 숫자 검증에서 지워지지 않게 근거 텍스트에 덧붙인다."""
+    out = []
+    for whole, a, b in set(_FRAC.findall(text)):
+        if int(b) == 0 or int(b) > 16:  # 날짜(11/20 같은)는 제외
+            continue
+        v = (int(whole) if whole else 0) + int(a) / int(b)
+        frac = f"{whole + '-' if whole else ''}{a}/{b}"
+        out.append(f"{frac} = {v:g}" + (f" (= {v * 100:g}bp)" if not whole and v < 1 else ""))
+    return ("[숫자 환산] " + " · ".join(sorted(out))) if out else ""
+
+
 def quote_ok(quote: str, source: str) -> bool:
     q = _norm(quote).strip(" .\"'")
     return len(q) >= 3 and q in _norm(source)
 
 
-STMT_SYSTEM = """너는 미국 연준을 담당하는 채권 이코노미스트다. FOMC 성명서가 직전 회의 대비 어떻게 바뀌었는지 투자자에게 쉽게 설명한다.
+STMT_SYSTEM = """너는 미국 연준을 담당하는 채권 이코노미스트다. FOMC 성명서가 직전 회의 대비 어떻게 바뀌었는지 투자자에게 쉽고 구체적으로 설명한다.
 
 규칙
 - 한국어 개조식 문체. 모든 문장은 "~음.", "~함.", "~임.", "~됨." 처럼 명사형으로 끝낸다. 경어체(~습니다, ~요) 금지.
   예: "물가 판단 문구가 '완화'에서 '여전히 높음'으로 바뀜." "추가 인상 가능성을 열어 둔 매파적 변화로 읽힘."
-- 바뀐 문장 목록과 결정 내용만 근거로 쓴다. 입력에 없는 숫자·사실을 만들지 않는다.
+- 바뀐 문장 목록·표결·성명서 전문만 근거로 쓴다. 입력에 없는 숫자·사실(시장 반응, 다른 지표 등)을 만들지 않는다.
 - 전문 용어는 풀어서 쓴다(예: '점진적 조정' → 금리를 천천히 움직이겠다는 뜻).
-- 각 포인트의 evidence에는 근거가 된 영어 표현을 성명서 원문(새 성명서 또는 직전 성명서)에서 그대로 짧게 옮긴다(3~15단어).
+- 각 포인트의 before/after에는 바뀐 영어 표현을 원문에서 글자 그대로 짧게 옮긴다(각 2~15단어).
+  before = 직전 성명서 표현(새로 추가된 문장이면 빈 문자열), after = 이번 성명서 표현(삭제된 문장이면 빈 문자열).
 - 바뀐 것이 거의 없으면 그 사실 자체를 말한다(“문구 변화 거의 없음, 현 기조 유지 신호”).
 
 항목
 - headline: 한 줄 요약 (예: "금리 동결, 물가 우려 문구 강화 — 매파적")
 - tone: 매파적 / 다소 매파적 / 중립 / 다소 비둘기파적 / 비둘기파적 (직전 성명서 대비 변화 방향)
-- points: 2~4개. 각 {what: 무엇이 바뀜(1문장), meaning: 의미·금리 함의(1문장), evidence: 영어 원문 표현}
-- dissent: 반대표가 있으면 누가 어떤 이유(인상/인하 선호)로 반대했는지 1문장, 없으면 빈 문자열"""
+- decision: 결정 내용 1문장 (금리 목표 범위와 변경 여부, 찬반 표수가 입력에 있으면 포함)
+- points: 2~4개, 중요한 순. 각 {what: 무엇이 바뀜(1문장), meaning: 왜 중요한지·금리 함의(1~2문장), before, after}
+- dissent: 반대표가 있으면 누가 어떤 이유(인상/인하 선호)로 반대했는지 1문장, 없으면 빈 문자열
+- implication: 종합 함의 1~2문장 — 다음 회의 금리 결정과 2년물(정책 기대) 쪽에 어떤 신호인지
+- watch: 다음에 확인할 것 1문장 (성명서가 '데이터를 보겠다'고 한 부분과 연결, 예: 물가·고용 지표, 의장 기자회견)"""
 STMT_SCHEMA = {
     "type": "object",
     "properties": {
         "headline": {"type": "string"},
         "tone": {"type": "string", "enum": ["매파적", "다소 매파적", "중립", "다소 비둘기파적", "비둘기파적"]},
+        "decision": {"type": "string"},
         "points": {"type": "array", "items": {"type": "object", "properties": {
-            "what": {"type": "string"}, "meaning": {"type": "string"}, "evidence": {"type": "string"}},
-            "required": ["what", "meaning", "evidence"], "additionalProperties": False}},
+            "what": {"type": "string"}, "meaning": {"type": "string"},
+            "before": {"type": "string"}, "after": {"type": "string"}},
+            "required": ["what", "meaning", "before", "after"], "additionalProperties": False}},
         "dissent": {"type": "string"},
+        "implication": {"type": "string"},
+        "watch": {"type": "string"},
     },
-    "required": ["headline", "tone", "points", "dissent"], "additionalProperties": False,
+    "required": ["headline", "tone", "decision", "points", "dissent", "implication", "watch"],
+    "additionalProperties": False,
 }
+
+
+_NAME = re.compile(r"\b[A-Z][a-z]+(?: [A-Z]\.)? [A-Z][a-z]+(?:-[A-Z][a-z]+)?\b")
+
+
+def vote_counts(vote: list[str], tally: str = "") -> str:
+    """'찬성 N명 · 반대 M명' — 머리말의 'by a 10–2 vote'가 있으면 그것, 없으면 표결 문단의 이름을 센다.
+    (AI가 이름을 직접 세면 입력에 없는 숫자가 되어 검증에서 지워짐)"""
+    m = re.search(r"(\d+)\s*[-\u2010\u2011\u2013\u2014]\s*(\d+)", tally or "")
+    if m:
+        return f"찬성 {m.group(1)}명 · 반대 {m.group(2)}명"
+    text = " ".join(vote)
+    i, j = text.find("Voting for"), text.find("Voting against")
+    if i < 0:
+        return ""
+    def count(seg: str) -> int:
+        seg = seg.split(" were ", 1)[-1]
+        return len([n for n in _NAME.findall(seg) if n not in ("Vice Chair",)])
+    yes = count(text[i:j] if j > i else text[i:])
+    no = count(text[j:]) if j >= 0 else 0
+    return f"찬성 {yes}명 · 반대 {no}명"
 
 
 def statement_facts(prev: dict, cur: dict) -> str:
@@ -197,27 +244,47 @@ def statement_facts(prev: dict, cur: dict) -> str:
     if not ch:
         lines.append("(바뀐 문장 없음)")
     lines += ["", "[이번 표결]"] + (cur.get("vote") or ["(표결 문단 없음)"])
+    vc = vote_counts(cur.get("vote") or [], cur.get("tally", ""))
+    if vc:
+        lines.append(f"(표결 집계: {vc})")
     lines += ["", "[이번 성명서 전문]"] + cur["paras"]
+    hints = number_hints(" ".join(prev["paras"] + cur["paras"] + (cur.get("vote") or [])))
+    if hints:
+        lines += ["", hints]
     return "\n".join(lines)
+
+
+def _point_ok(p: dict, prev_text: str, cur_text: str) -> bool:
+    """before는 직전 성명서의 '바뀐 문장'에, after는 이번 성명서의 '바뀐 문장'(또는 표결 문단)에 글자 그대로
+    있어야 함. 둘 다 비면 탈락 → 실제로 바뀌지 않은 문장을 변화처럼 쓰는 것을 막는다."""
+    if not p["before"] and not p["after"]:
+        return False
+    return (not p["before"] or quote_ok(p["before"], prev_text)) and (not p["after"] or quote_ok(p["after"], cur_text))
 
 
 def summarize_statement(prev: dict, cur: dict) -> dict:
     from data.release_insight import drop_sentences, unknown_numbers
     from summarize import run_claude
     facts = statement_facts(prev, cur)
-    source = " ".join(prev["paras"] + cur["paras"] + (cur.get("vote") or []))
+    ch = changed_sentences(prev["paras"], cur["paras"])
+    prev_text = " ".join(c["old"] for c in ch)
+    cur_text = " ".join([c["new"] for c in ch] + (cur.get("vote") or []))
     data, meta = run_claude(STMT_SYSTEM, STMT_SCHEMA, facts, "아래 성명서 변화를 규칙에 따라 정리해 JSON으로만 답하라.")
-    pts = [p for p in data["points"] if quote_ok(p["evidence"], source)]
-    if len(pts) < len(data["points"]) and not pts:  # 근거가 하나도 확인 안 되면 한 번 더
+    pts = [p for p in data["points"] if _point_ok(p, prev_text, cur_text)]
+    if data["points"] and not pts:  # 근거가 하나도 확인 안 되면 한 번 더
         data, meta = run_claude(STMT_SYSTEM, STMT_SCHEMA, facts,
-                                "evidence는 성명서 영어 원문을 글자 그대로 옮겨야 한다. 다시 정리해 JSON으로만 답하라.")
-        pts = [p for p in data["points"] if quote_ok(p["evidence"], source)]
+                                "before/after는 성명서 영어 원문을 글자 그대로 옮겨야 한다. 다시 정리해 JSON으로만 답하라.")
+        pts = [p for p in data["points"] if _point_ok(p, prev_text, cur_text)]
     dropped = len(data["points"]) - len(pts)
     for p in pts:  # 입력에 없는 숫자가 든 문장은 지운다
         for k in ("what", "meaning"):
             bad = unknown_numbers(p[k], facts)
             if bad:
                 p[k] = drop_sentences(p[k], bad)
+    for k in ("decision", "dissent", "implication", "watch"):
+        bad = unknown_numbers(data[k], facts)
+        if bad:
+            data[k] = drop_sentences(data[k], bad)
     data["points"] = [p for p in pts if p["what"]]
     return {**data, "dropped_points": dropped, "meta": meta}
 
@@ -239,12 +306,31 @@ def build_statement_view(d: date, meetings: list[date]) -> dict | None:
     return view
 
 
+def _change_en(p: dict) -> str:
+    if p.get("before") and p.get("after"):
+        return f"“{p['before']}” → “{p['after']}”"
+    if p.get("after"):
+        return f"추가: “{p['after']}”"
+    if p.get("before"):
+        return f"삭제: “{p['before']}”"
+    return f"“{p['evidence']}”" if p.get("evidence") else ""
+
+
 def statement_telegram(d: date, ai: dict) -> str:
     lines = [f"🏛️ FOMC 성명서 변화 ({d:%m/%d}) · {ai['tone']}", ai["headline"], ""]
+    if ai.get("decision"):
+        lines += [f"🔹 결정: {ai['decision']}", ""]
+    lines.append("📝 바뀐 문구")
     for p in ai["points"]:
         lines.append(f"• {p['what']} {p['meaning']}")
+        if _change_en(p):
+            lines.append(f"   {_change_en(p)}")
     if ai.get("dissent"):
-        lines.append(f"• 반대표: {ai['dissent']}")
+        lines += ["", f"🗳️ 반대표: {ai['dissent']}"]
+    if ai.get("implication"):
+        lines += ["", f"📈 함의: {ai['implication']}"]
+    if ai.get("watch"):
+        lines.append(f"👀 다음 확인: {ai['watch']}")
     return "\n".join(lines)
 
 
@@ -303,28 +389,58 @@ def recent_speeches(days: int = 14) -> list[dict]:
     return sorted([i for i in items if datetime.fromisoformat(i["time"]) >= cut], key=lambda i: i["time"])
 
 
-def speech_text(url: str, limit: int = 30000) -> str:
+ROLE_KO = [("Vice Chair for Supervision", "감독 담당 부의장"), ("Vice Chairman", "부의장"), ("Vice Chair", "부의장"),
+           ("Chairman", "의장"), ("Chair", "의장"), ("Governor", "이사"), ("President", "총재")]
+NAME_KO = {"Warsh": "워시", "Powell": "파월", "Jefferson": "제퍼슨", "Bowman": "보먼", "Waller": "월러", "Barr": "바",
+           "Cook": "쿡", "Miran": "미란", "Kugler": "쿠글러", "Williams": "윌리엄스", "Hammack": "해맥", "Logan": "로건",
+           "Kashkari": "카시카리", "Paulson": "폴슨", "Goolsbee": "굴스비", "Musalem": "무살렘", "Schmid": "슈미드",
+           "Collins": "콜린스", "Daly": "데일리", "Bostic": "보스틱", "Barkin": "바킨", "Harker": "하커"}
+
+
+def speaker_role(paras: list[str]) -> str:
+    """머리말의 'Governor Lisa D. Cook' → '이사' (못 찾으면 빈 문자열)."""
+    for p in paras[:5]:
+        for en, ko in ROLE_KO:
+            if p.startswith(en + " ") and len(p) < 80:
+                return ko
+    return ""
+
+
+def speaker_ko(surname: str, role: str, ai_name: str = "") -> str:
+    name = NAME_KO.get(surname) or ai_name or surname
+    return f"{name} {role}".strip()
+
+
+def speech_page(url: str, limit: int = 30000) -> tuple[str, str]:
+    """(직책 한글, 본문). 본문은 날짜·연사·장소 줄을 빼고 첫 긴 문단부터."""
     paras = _article(_get(url))
-    # 앞부분 날짜·연사·장소 줄 제외 (첫 긴 문단부터)
     start = next((i for i, p in enumerate(paras) if len(p) > 200), 0)
-    return "\n\n".join(paras[start:])[:limit]
+    return speaker_role(paras), "\n\n".join(paras[start:])[:limit]
 
 
-SPEECH_SYSTEM = """너는 미국 연준을 담당하는 채권 이코노미스트다. 연준 인사의 연설·증언을 읽고 통화정책 관점에서 투자자에게 쉽게 정리한다.
+def speech_text(url: str, limit: int = 30000) -> str:
+    return speech_page(url, limit)[1]
+
+
+SPEECH_SYSTEM = """너는 미국 연준을 담당하는 채권 이코노미스트다. 연준 인사의 연설·증언을 읽고 통화정책 관점에서 투자자에게 쉽고 구체적으로 정리한다.
 
 규칙
 - 한국어 개조식 문체. 모든 문장은 "~음.", "~함.", "~임.", "~됨." 처럼 명사형으로 끝낸다. 경어체(~습니다, ~요) 금지.
   예: "물가 둔화가 아직 충분하지 않다고 봄." "당분간 금리를 유지하자는 쪽으로 읽힘."
-- 원문에 있는 내용만 쓴다. 숫자는 원문 숫자만. 연사의 견해로 전달하고 단정하지 않는다.
+- 원문에 있는 내용만 쓴다. 숫자는 원문 숫자만. 연사의 견해로 전달하고 단정하지 않는다. 일반론보다 연사가 실제로 든 근거·수치를 우선한다.
 - 금리·물가·고용·성장 같은 통화정책 내용이 거의 없으면(은행 감독, AI·결제 기술, 인사말 등) policy_relevant=false 로 두고
-  stance는 0, topics는 빈 목록, summary 1~2줄로 무엇에 관한 연설인지만 쓴다.
+  stance는 0, topics는 빈 목록, summary 1~2줄로 무엇에 관한 연설인지만, implication은 빈 문자열.
 - stance: 정책 성향 점수. +2 강한 매파(인상·긴축 선호), +1 다소 매파, 0 중립, -1 다소 비둘기파, -2 강한 비둘기파(인하·완화 선호).
-- topics: 언급한 주제만. topic은 금리 경로 / 물가 / 고용 / 성장 / 금융 여건 중 하나, view는 1문장, stance는 위와 같은 척도.
-- quotes: 판단 근거가 된 문장 1~3개를 영어 원문 그대로(글자 하나 바꾸지 말고) en에, 한국어 뜻을 ko에(명사형 종결).
+- topics: 언급한 주제만. topic은 금리 경로 / 물가 / 고용 / 성장 / 금융 여건 중 하나, view는 연사의 판단과 근거 1문장, stance는 위와 같은 척도.
+- quotes: 판단 근거가 된 문장 1~3개, 가장 중요한 것부터. 영어 원문 그대로(글자 하나 바꾸지 말고) en에, 한국어 뜻을 ko에(명사형 종결).
+- speaker_name_ko: 연사 성의 한글 표기(예: Cook → 쿡).
 
 항목
 - headline: 한 줄 요약 (예: "월러, 물가 재가속 우려 — 추가 인상 열어 둠")
-- policy_relevant, stance, topics, summary(2~3개, 각 1문장), quotes"""
+- policy_relevant, stance, topics
+- summary: 2~4개, 각 1문장 — 연사의 핵심 주장과 그 근거
+- implication: 다음 FOMC 결정·금리 경로에 주는 함의 1~2문장 (투표권·직책의 무게도 고려, 단정 금지)
+- quotes, speaker_name_ko"""
 SPEECH_SCHEMA = {
     "type": "object",
     "properties": {
@@ -336,19 +452,25 @@ SPEECH_SCHEMA = {
             "view": {"type": "string"}, "stance": {"type": "integer", "minimum": -2, "maximum": 2}},
             "required": ["topic", "view", "stance"], "additionalProperties": False}},
         "summary": {"type": "array", "items": {"type": "string"}},
+        "implication": {"type": "string"},
         "quotes": {"type": "array", "items": {"type": "object", "properties": {
             "en": {"type": "string"}, "ko": {"type": "string"}}, "required": ["en", "ko"], "additionalProperties": False}},
+        "speaker_name_ko": {"type": "string"},
     },
-    "required": ["headline", "policy_relevant", "stance", "topics", "summary", "quotes"], "additionalProperties": False,
+    "required": ["headline", "policy_relevant", "stance", "topics", "summary", "implication", "quotes",
+                 "speaker_name_ko"], "additionalProperties": False,
 }
+TOPIC_TONE = {1: "매파", 0: "중립", -1: "비둘기"}
 STANCE_LABEL = {2: "강한 매파", 1: "다소 매파", 0: "중립", -1: "다소 비둘기파", -2: "강한 비둘기파"}
 
 
 def analyze_speech(item: dict) -> dict:
     from data.release_insight import drop_sentences, unknown_numbers
     from summarize import run_claude
-    text = speech_text(item["link"])
-    head = f"연사: {item['speaker']} · 제목: {item['title']} · 장소: {item['venue']}\n\n"
+    role, text = speech_page(item["link"])
+    head = f"연사: {item['speaker']} ({role or '직책 미상'}) · 제목: {item['title']} · 장소: {item['venue']}\n"
+    hints = number_hints(text)
+    head += (hints + "\n\n") if hints else "\n"
     data, meta = run_claude(SPEECH_SYSTEM, SPEECH_SCHEMA, head + text, "아래 연설을 규칙에 따라 정리해 JSON으로만 답하라.")
     quotes = [q for q in data["quotes"] if quote_ok(q["en"], text)]
     if data["policy_relevant"] and data["quotes"] and not quotes:  # 인용이 하나도 원문과 안 맞으면 한 번 더
@@ -357,12 +479,20 @@ def analyze_speech(item: dict) -> dict:
         quotes = [q for q in data["quotes"] if quote_ok(q["en"], text)]
     dropped = len(data["quotes"]) - len(quotes)
     data["quotes"] = quotes
-    data["summary"] = [s2 for s in data["summary"] if (s2 := drop_sentences(s, unknown_numbers(s, head + text)) if
-                                                       unknown_numbers(s, head + text) else s)]
+    src = head + text
+
+    def clean(t: str) -> str:
+        bad = unknown_numbers(t, src)
+        return drop_sentences(t, bad) if bad else t
+    data["summary"] = [x for x in (clean(t) for t in data["summary"]) if x]
+    data["implication"] = clean(data["implication"])
+    for tp in data["topics"]:
+        tp["view"] = clean(tp["view"])
+    data["topics"] = [tp for tp in data["topics"] if tp["view"]]
     if data["policy_relevant"] and not quotes:  # 근거를 확인할 수 없으면 점수는 매기지 않는다
         data["stance_unverified"] = True
-    return {**item, **data, "dropped_quotes": dropped, "meta": meta,
-            "generated_at": datetime.now().isoformat(timespec="seconds")}
+    return {**item, **data, "role": role, "speaker_ko": speaker_ko(item["speaker"], role, data.pop("speaker_name_ko", "")),
+            "dropped_quotes": dropped, "meta": meta, "generated_at": datetime.now().isoformat(timespec="seconds")}
 
 
 def load_speeches() -> list[dict]:
@@ -370,8 +500,23 @@ def load_speeches() -> list[dict]:
 
 
 def speech_telegram(s: dict) -> str:
-    stance = "" if not s["policy_relevant"] or s.get("stance_unverified") else f" · {STANCE_LABEL[s['stance']]}"
-    lines = [f"🗣️ {s['speaker']} {s['kind']}{stance}", s["headline"]] + [f"• {x}" for x in s["summary"]]
+    who = s.get("speaker_ko") or s["speaker"]
+    if not s["policy_relevant"]:
+        stance = " · 통화정책 내용 적음"
+    elif s.get("stance_unverified"):
+        stance = " · 판정 보류"
+    else:
+        stance = f" · {STANCE_LABEL[s['stance']]} ({s['stance']:+d})"
+    lines = [f"🗣️ {who} {s['kind']}{stance}", s["headline"], ""]
+    lines += ["📌 핵심"] + [f"• {x}" for x in s["summary"]]
+    if s["topics"]:
+        lines += ["", "🧭 주제별"] + [f"• {t['topic']}({TOPIC_TONE[max(-1, min(1, t['stance']))]}) {t['view']}"
+                                      for t in s["topics"]]
+    if s["quotes"]:
+        q = s["quotes"][0]
+        lines += ["", f"💬 {q['ko']}", f"   “{q['en']}”"]
+    if s.get("implication"):
+        lines += ["", f"📈 함의: {s['implication']}"]
     return "\n".join(lines)
 
 
@@ -392,7 +537,7 @@ def check_speeches(send=None, log=None, max_new: int = 2, channel=None) -> list[
         SPEECH_STORE.write_text(json.dumps(store[-300:], ensure_ascii=False, indent=1))
         done.append(s)
         if log:
-            log.info(f"[연준 발언] {s['speaker']} · 정책 관련 {s['policy_relevant']} · 점수 {s['stance']}")
+            log.info(f"[연준 발언] {s.get('speaker_ko') or s['speaker']} · 정책 관련 {s['policy_relevant']} · 점수 {s['stance']}")
         if send and s["policy_relevant"]:
             send(speech_telegram(s) + (f"\n🔗 {s['link']}"))
         if channel and s["policy_relevant"]:

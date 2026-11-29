@@ -1153,14 +1153,18 @@ def fomc_summary_html(view: dict) -> str:
     ai = view.get("ai")
     out = [FED_CSS]
     if ai:
+        from data.fed_comms import _change_en
+        dec = f'<div class="fc-pt">🔹 <b>결정</b>: {e(ai["decision"])}</div>' if ai.get("decision") else ""
         pts = "".join(f'<div class="fc-pt">• {e(p["what"])} {e(p["meaning"])}'
-                      f'<div class="fc-ev">“{e(p["evidence"])}”</div></div>' for p in ai["points"])
-        dis = f'<div class="fc-pt">• <b>반대표</b>: {e(ai["dissent"])}</div>' if ai.get("dissent") else ""
+                      f'<div class="fc-ev">{e(_change_en(p))}</div></div>' for p in ai["points"])
+        dis = f'<div class="fc-pt">🗳️ <b>반대표</b>: {e(ai["dissent"])}</div>' if ai.get("dissent") else ""
+        dis += f'<div class="fc-pt">📈 <b>함의</b>: {e(ai["implication"])}</div>' if ai.get("implication") else ""
+        dis += f'<div class="fc-pt">👀 <b>다음 확인</b>: {e(ai["watch"])}</div>' if ai.get("watch") else ""
         made = pd.Timestamp(ai["generated_at"])
         dropped = f" · 확인 안 된 {ai['dropped_points']}줄 제외" if ai.get("dropped_points") else ""
         out.append(f'<div class="fc-box"><div class="fc-head"><span class="fc-tone" style="background:'
-                   f'{TONE_COLOR.get(ai["tone"], "#666")}">{e(ai["tone"])}</span>{e(ai["headline"])}</div>{pts}{dis}'
-                   f'<div class="fc-sub">AI 요약 · {made:%m/%d %H:%M} · 근거 표현(이탤릭)은 성명서 원문에 있는지 코드로 확인함'
+                   f'{TONE_COLOR.get(ai["tone"], "#666")}">{e(ai["tone"])}</span>{e(ai["headline"])}</div>{dec}{pts}{dis}'
+                   f'<div class="fc-sub">AI 요약 · {made:%m/%d %H:%M} · 바뀐 영어 표현(이탤릭)이 각 성명서 원문에 그대로 있는지 코드로 확인함'
                    f'{dropped}</div></div>')
     if view.get("diff"):
         prev = view["prev"]["date"]
@@ -1173,7 +1177,7 @@ def fomc_summary_html(view: dict) -> str:
 
 
 def speech_cards_html(items: list[dict]) -> str:
-    from data.fed_comms import STANCE_LABEL
+    from data.fed_comms import STANCE_LABEL, TOPIC_TONE
     e = html.escape
     out = [FED_CSS]
     for s in items:
@@ -1186,12 +1190,14 @@ def speech_cards_html(items: list[dict]) -> str:
         else:
             badge = '<span class="fc-tone" style="background:#444">통화정책 내용 적음</span>'
         topics = "".join(f'<span class="fc-chip" title="{e(tp["view"])}">{e(tp["topic"])} '
-                         f'{"▲" if tp["stance"] > 0 else "▼" if tp["stance"] < 0 else "·"}</span>' for tp in s["topics"])
+                         f'{TOPIC_TONE[max(-1, min(1, tp["stance"]))]}</span>' for tp in s["topics"])
         summ = "".join(f'<div class="fc-pt">• {e(x)}</div>' for x in s["summary"])
+        if s.get("implication"):
+            summ += f'<div class="fc-pt">📈 <b>함의</b>: {e(s["implication"])}</div>'
         views = "".join(f'<div class="fc-pt"><b>{e(tp["topic"])}</b> · {e(tp["view"])}</div>' for tp in s["topics"])
         quotes = "".join(f'<div class="fc-q">{e(q["ko"])}<div class="en">“{e(q["en"])}”</div></div>' for q in s["quotes"])
         detail = (f'<details><summary>주제별 견해 · 원문 인용</summary>{views}{quotes}</details>' if views or quotes else "")
-        out.append(f'<div class="fc-card"><div class="fc-sub">{t:%m/%d}({"월화수목금토일"[t.weekday()]}) {t:%H:%M} · {e(s["speaker"])} · {e(s["kind"])} · '
+        out.append(f'<div class="fc-card"><div class="fc-sub">{t:%m/%d}({"월화수목금토일"[t.weekday()]}) {t:%H:%M} · {e(s.get("speaker_ko") or s["speaker"])} · {e(s["kind"])} · '
                    f'<a href="{e(s["link"])}" target="_blank">원문</a></div>'
                    f'<div class="fc-head">{badge}{e(s["headline"])}</div>{topics}{summ}{detail}</div>')
     return "".join(out)

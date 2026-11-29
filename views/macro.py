@@ -175,10 +175,10 @@ def _fed_comms(today) -> None:
         scored = [s for s in speeches if s["policy_relevant"] and not s.get("stance_unverified")]
         if scored:
             fig = go.Figure()
-            people = list(dict.fromkeys(s["speaker"] for s in reversed(scored)))
+            people = list(dict.fromkeys(s.get("speaker_ko") or s["speaker"] for s in reversed(scored)))
             palette = SERIES_COLORS + ["#c678dd", "#e5c07b", "#56b6c2", "#be5046", "#98c379", "#d19a66", "#61afef"]
             for name, color in zip(people, palette * 2):
-                pts = [s for s in scored if s["speaker"] == name]
+                pts = [s for s in scored if (s.get("speaker_ko") or s["speaker"]) == name]
                 fig.add_scatter(x=[pd.Timestamp(s["time"]) for s in pts], y=[s["stance"] for s in pts], name=name,
                                 mode="markers", marker=dict(size=11, color=color, line=dict(width=1, color="#111")),
                                 text=[s["headline"] for s in pts], hovertemplate="%{text}<extra>" + name + "</extra>")

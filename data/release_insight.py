@@ -176,7 +176,8 @@ def unknown_numbers(answer: str, facts: str) -> set[str]:
 
 
 def drop_sentences(text: str, bad: set[str]) -> str:
-    keep = [s for s in re.split(r"(?<=[.。])\s+", text) if not (_numbers(s) & bad)]
+    # 'Beth M. Hammack' 같은 영문 이니셜 뒤 마침표는 문장 끝으로 보지 않는다
+    keep = [s for s in re.split(r"(?<=[.。])(?<![A-Z]\.)\s+", text) if not (_numbers(s) & bad)]
     return " ".join(keep).strip()
 
 

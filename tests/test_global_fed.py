@@ -128,3 +128,31 @@ def test_kst_label():
     assert wr.kst_label(date(2026, 12, 1), "10:00") == "12/02(수) 00:00 KST"   # EST −14시간
     assert wr.kst_label(date(2026, 7, 1), "08:30") == "07/01(수) 21:30 KST"    # EDT −13시간
     assert wr.kst_label(date(2026, 12, 1), None) == "12/01(화) (미 동부 날짜)"
+
+
+def test_number_hints_and_initials():
+    from data.release_insight import drop_sentences, unknown_numbers
+    h = fc.number_hints("maintain the target range at 3-3/4 to 4 percent ... by 1/4 percentage point on 11/20")
+    assert "3-3/4 = 3.75" in h and "1/4 = 0.25 (= 25bp)" in h and "11/20" not in h
+    facts = "range at 3-3/4 to 4 percent, raise by 1/4 percentage point\n" + h
+    assert unknown_numbers("목표 범위 3.75~4.00% 동결, 25bp 인상 선호.", facts) == set()
+    assert drop_sentences("Lisa D. Cook과 Beth M. Hammack이 반대함. 9.9% 상승함.", {"9.9"}) == \
+        "Lisa D. Cook과 Beth M. Hammack이 반대함."
+
+
+def test_number_hints_hyphen_variants_and_changed_only():
+    assert "3-3/4 = 3.75" in fc.number_hints("3-1/2 to 3\u20113/4 percent")
+    prev = ["Activity grew at a solid pace. Inflation remains elevated."]
+    cur = ["Activity grew at a strong pace. Inflation remains elevated."]
+    ch = fc.changed_sentences(prev, cur)
+    pt, cur_t = " ".join(c["old"] for c in ch), " ".join(c["new"] for c in ch)
+    assert fc._point_ok({"before": "a solid pace", "after": "a strong pace"}, pt, cur_t)
+    assert not fc._point_ok({"before": "", "after": "Inflation remains elevated"}, pt, cur_t)  # 안 바뀐 문장
+
+
+def test_vote_counts():
+    vote = ["Voting for the monetary policy action were Jerome H. Powell, Chair; John C. Williams, Vice Chair; "
+            "Michael S. Barr; Lisa D. Cook; and Christopher J. Waller. Voting against this action were Stephen I. Miran, "
+            "who preferred to lower the target range by 1/2 percentage point; and Austan D. Goolsbee, who preferred no change."]
+    assert fc.vote_counts(vote) == "찬성 5명 · 반대 2명"
+    assert fc.vote_counts([], "by a 10 – 2 vote") == "찬성 10명 · 반대 2명"
