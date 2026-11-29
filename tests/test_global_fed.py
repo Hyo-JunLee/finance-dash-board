@@ -122,3 +122,9 @@ def test_week_friday_and_due():
     assert wr.week_friday(sat_10) == date(2026, 11, 27)
     assert wr.week_friday(fri_kst_night) == date(2026, 11, 20)
     assert not wr.due(sat_8) and wr.due(sat_10)
+
+
+def test_kst_label():
+    assert wr.kst_label(date(2026, 12, 1), "10:00") == "12/02(수) 00:00 KST"   # EST −14시간
+    assert wr.kst_label(date(2026, 7, 1), "08:30") == "07/01(수) 21:30 KST"    # EDT −13시간
+    assert wr.kst_label(date(2026, 12, 1), None) == "12/01(화) (미 동부 날짜)"

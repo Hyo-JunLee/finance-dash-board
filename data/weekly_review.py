@@ -49,6 +49,17 @@ def _clean(v) -> str:
     return html.unescape(str(v or "")).replace("\xa0", " ").strip()
 
 
+def kst_label(d: date, et_time: str | None) -> str:
+    """미 동부 날짜·시각 → '12/02(수) 00:00 KST' (시각이 없으면 미 동부 날짜만)."""
+    wd = "월화수목금토일"
+    try:
+        hh, mm = map(int, str(et_time).strip().split(":"))
+    except (TypeError, ValueError):
+        return f"{d:%m/%d}({wd[d.weekday()]}) (미 동부 날짜)"
+    k = datetime(d.year, d.month, d.day, hh, mm, tzinfo=NY).astimezone(KST)
+    return f"{k:%m/%d}({wd[k.weekday()]}) {k:%H:%M} KST"
+
+
 def _last(s: pd.Series, d: date) -> tuple[float | None, date | None]:
     s = s.dropna()
     s = s[s.index.normalize() <= pd.Timestamp(d)]
@@ -202,7 +213,7 @@ def _next_week(nxt_mon: date, nxt_fri: date) -> list[str]:
             name = r.get("eventName") or ""
             if any(k.lower() in name.lower() for k in KEY_EVENTS) or ("Speaks" in name and ("Fed" in name or "FOMC" in name)):
                 cons = _clean(r.get("consensus"))
-                out.append(f"{d:%m/%d}({'월화수목금토일'[d.weekday()]}) {r.get('gmt') or ''} ET {name}"
+                out.append(f"{kst_label(d, r.get('gmt'))} {name}"
                            + (f" (예상 {cons})" if cons else ""))
         d += timedelta(days=1)
     for bank, days in meetings().items():
@@ -264,7 +275,7 @@ SYSTEM = """너는 미국 채권·매크로 리서치 애널리스트다. 한 �
 - auctions: 국채 입찰 수요
 - global: 해외 금리 (독일·영국·일본 등)와 미국과의 관계
 - cross_asset: 주식·달러·유가·금과 금리의 관계
-- next_week: 다음 주 체크포인트 (배열, 각 "날짜 이벤트 — 왜 중요한지" 1문장)
+- next_week: 다음 주 체크포인트 (배열, 각 "날짜·시각(KST, 입력 표기 그대로) 이벤트 — 왜 중요한지" 1문장)
 - takeaway: 다음 주를 보는 관점 1~2문장 (방향 단정 대신 '무엇을 확인하면 어느 쪽인지')"""
 TEXT_KEYS = ("headline", "rates", "data", "fed", "auctions", "global", "cross_asset", "takeaway")
 SCHEMA = {
