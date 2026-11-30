@@ -5,8 +5,6 @@
 - 국채 입찰: 재무부 FiscalData auctions_query API
 - 연준 유동성: FRED (연준 자산 WALCL, 재무부 계좌 WTREGEN, 역레포 RRPONTSYD, 지준 WRESBAL)
 """
-import io
-import time
 from datetime import date, timedelta
 
 import pandas as pd
@@ -32,28 +30,16 @@ def real_bei_10y(years: int = 10) -> pd.DataFrame:
     return df
 
 
-ACM_URL = "https://www.newyorkfed.org/medialibrary/media/research/data_indicators/ACMTermPremium.xls"
-ACM_CACHE = config.CACHE_DIR / "acm_daily.pkl"
+ACM_CACHE = config.CACHE_DIR / "term_acm.pkl"  # data/term_models.py와 같은 파일 (10MB 엑셀을 한 번만 받음)
 
 
 @st.cache_data(ttl=60 * 60, show_spinner=False)
 def acm_10y() -> pd.DataFrame:
     """ACM 모델 10년물 = 기대 단기금리 경로(위험중립 금리) + 텀 프리미엄. 엑셀이 10MB라 12시간마다만 받음."""
-    if ACM_CACHE.exists() and time.time() - ACM_CACHE.stat().st_mtime < 12 * 3600:
-        return pd.read_pickle(ACM_CACHE)
-    try:
-        r = requests.get(ACM_URL, headers=_HEADERS, timeout=60)
-        r.raise_for_status()
-        raw = pd.read_excel(io.BytesIO(r.content), sheet_name="ACM Daily")
-    except Exception:
-        if ACM_CACHE.exists():
-            return pd.read_pickle(ACM_CACHE)
-        raise
-    raw.index = pd.to_datetime(raw.pop("DATE"), format="%d-%b-%Y")
+    from data.term_models import _acm, _disk
+    raw = _disk("acm", _acm)
     df = raw.rename(columns={"ACMY10": "ACM 10년", "ACMRNY10": "기대 단기금리 경로", "ACMTP10": "텀 프리미엄"})
-    df = df[["ACM 10년", "기대 단기금리 경로", "텀 프리미엄"]].sort_index()
-    df.to_pickle(ACM_CACHE)
-    return df
+    return df[["ACM 10년", "기대 단기금리 경로", "텀 프리미엄"]].sort_index()
 
 
 def change_bp(df: pd.DataFrame, since: pd.Timestamp) -> pd.Series:

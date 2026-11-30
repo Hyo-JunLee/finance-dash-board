@@ -230,6 +230,87 @@ def returns_bar(s, title: str | None = None, height: int = 360, unit: str = "%",
     return fig
 
 
+# ── 금리 분해 (채권 > 곡선 분해) ─────────────────────
+DECOMP_COLORS = {"실제 금리": "rgba(255,255,255,0.92)", "추정 금리": "rgba(255,255,255,0.55)",
+                 "기대 단기금리 경로": "#3987e5", "텀 프리미엄": "#d95926", "모형 오차": "#8a8f98"}
+
+
+def _vline(fig, x, text, **kw):
+    fig.add_vline(x=x, line=dict(color=_MUTED, width=1, dash="dot"), **kw)
+    fig.add_annotation(x=x, y=1, yref="paper", text=text, showarrow=False, xanchor="right", yanchor="top",
+                       font=dict(size=10, color=_MUTED), **kw)
+
+
+def decomp_cum_chart(cum, title: str, model_end=None, height: int = 340):
+    """기준일 = 0 누적 변화(bp): 두 요인은 색 영역, 실제·추정 금리는 선."""
+    import plotly.graph_objects as go
+    fig = go.Figure()
+    for c in ("기대 단기금리 경로", "텀 프리미엄"):
+        if c in cum:
+            s = cum[c].dropna()
+            fig.add_scatter(x=s.index, y=s.values, name=c, mode="lines", fill="tozeroy",
+                            line=dict(color=DECOMP_COLORS[c], width=1.5),
+                            fillcolor=DECOMP_COLORS[c].replace("#3987e5", "rgba(57,135,229,0.22)")
+                            .replace("#d95926", "rgba(217,89,38,0.22)"),
+                            hovertemplate="%{y:+.1f}bp")
+    for c, dash, w in (("추정 금리", "dash", 1.5), ("실제 금리", "solid", 2.5)):
+        if c in cum:
+            s = cum[c].dropna()
+            fig.add_scatter(x=s.index, y=s.values, name=c + (" (모형)" if c == "추정 금리" else " (재무부 종가)"),
+                            mode="lines", line=dict(color=DECOMP_COLORS[c], width=w, dash=dash),
+                            hovertemplate="%{y:+.1f}bp")
+    fig.add_hline(y=0, line=dict(color=_MUTED, width=1))
+    if model_end is not None and "실제 금리" in cum and cum["실제 금리"].dropna().index[-1] > model_end:
+        _vline(fig, model_end, f"모형 공개 ~{model_end:%m/%d}")
+    fig = _base_layout(fig, title, "bp", height, legend=True)
+    fig.update_yaxes(ticksuffix="bp")
+    return fig
+
+
+def decomp_level_chart(df, title: str, model_end=None, height: int = 420):
+    """위: 실제·추정 금리와 기대 단기금리 경로(%) · 아래: 텀 프리미엄(%) — 둘의 합이 추정 금리."""
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.65, 0.35], vertical_spacing=0.06)
+    for c, dash, w in (("실제 금리", "solid", 2.5), ("추정 금리", "dash", 1.5), ("기대 단기금리 경로", "solid", 2)):
+        s = df[c].dropna()
+        fig.add_scatter(x=s.index, y=s.values, name=c, mode="lines", row=1, col=1,
+                        line=dict(color=DECOMP_COLORS[c], width=w, dash=dash), hovertemplate="%{y:.2f}%")
+    s = df["텀 프리미엄"].dropna()
+    fig.add_scatter(x=s.index, y=s.values, name="텀 프리미엄", mode="lines", row=2, col=1, fill="tozeroy",
+                    line=dict(color=DECOMP_COLORS["텀 프리미엄"], width=1.5), fillcolor="rgba(217,89,38,0.22)",
+                    hovertemplate="%{y:.2f}%")
+    fig.add_hline(y=0, line=dict(color=_MUTED, width=1), row=2, col=1)
+    fig = _base_layout(fig, title, "%", height, legend=True)
+    fig.update_yaxes(ticksuffix="%", showgrid=True, gridcolor=_GRID)
+    fig.update_xaxes(showgrid=False)
+    fig.add_annotation(x=0, xref="paper", y=0.35, yref="paper", text="텀 프리미엄", showarrow=False,
+                       xanchor="left", yanchor="bottom", font=dict(size=11, color=DECOMP_COLORS["텀 프리미엄"]))
+    return fig
+
+
+def decomp_waterfall(ch: dict, title: str, height: int = 340):
+    """실제 금리 변화 = 기대 단기금리 경로 + 텀 프리미엄 + 모형 오차 (bp). 막대 색은 누적 차트의 요인 색과 같게."""
+    import plotly.graph_objects as go
+    a, p, t = ch["실제 금리"], ch["기대 단기금리 경로"], ch["텀 프리미엄"]
+    vals = {"기대경로": p, "텀 프리미엄": t, "모형 오차": a - p - t, "= 실제 변화": a}
+    colors = [DECOMP_COLORS["기대 단기금리 경로"], DECOMP_COLORS["텀 프리미엄"], DECOMP_COLORS["모형 오차"],
+              "rgba(255,255,255,0.85)"]
+    fig = go.Figure(go.Bar(
+        x=list(vals), y=list(vals.values()), marker=dict(color=colors, line=dict(width=0)),
+        text=[f"{v:+.0f}bp" for v in vals.values()], textposition="outside", cliponaxis=False,
+        textfont=dict(size=12, color="rgba(255,255,255,0.85)"),
+        hovertemplate="%{x}: %{y:+.1f}bp<extra></extra>",
+    ))
+    fig.update_layout(bargap=0.35)
+    fig = _base_layout(fig, title, "bp", height, legend=False)
+    lo, hi = min(0, *vals.values()), max(0, *vals.values())
+    pad = (hi - lo) * 0.18 or 2
+    fig.update_layout(hovermode="closest")
+    fig.update_yaxes(ticksuffix="bp", zeroline=True, zerolinecolor=_MUTED, range=[lo - pad, hi + pad])
+    return fig
+
+
 def treemap(df, color_range: float, height: int = 620, root: str = "S&P 500 대형주"):
     """섹터 > 종목 트리맵. 크기=시가총액, 색=수익률(%). 섹터·전체 수익률은 시총 가중 평균."""
     import plotly.graph_objects as go
@@ -245,15 +326,24 @@ def treemap(df, color_range: float, height: int = 620, root: str = "S&P 500 대�
     values = [df["시가총액"].sum()] + list(sectors["시가총액"]) + list(df["시가총액"])
     rets = [total_ret] + list(sectors["수익률"]) + list(df["수익률"])
 
+    # 글씨 크기: 칸 면적(시총 비중)의 제곱근에 비례 → 큰 종목은 크게, 작은 칸은 Plotly가 알아서 줄임
+    share = pd.Series(values[1 + len(sectors):], dtype=float) / values[0]
+    stock_px = (11 + 56 * share ** 0.5).clip(11, 24).round().astype(int)
+    sizes = [14] + [15] * len(sectors) + list(stock_px)
+    # textfont.size를 배열로 주면 Plotly가 트리맵을 그리지 못해서 칸마다 HTML span으로 크기 지정
+    text = [f"<span style='font-size:{z}px'><b>{i}</b></span><br>"
+            f"<span style='font-size:{max(10, round(z * 0.78))}px'>{r:+.2f}%</span>"
+            for z, i, r in zip(sizes, ids, rets)]
+
     fig = go.Figure(go.Treemap(
         ids=ids, labels=ids, parents=parents, values=values, branchvalues="total",
-        customdata=rets,
+        customdata=list(zip(rets, text)),
         marker=dict(colors=rets, colorscale=DIVERGING_SCALE, cmid=0, cmin=-color_range, cmax=color_range,
                     line=dict(width=2, color="#0e1117"),  # 타일 사이 2px 간격
                     colorbar=dict(ticksuffix="%", thickness=10, len=0.6)),
-        texttemplate="<b>%{label}</b><br>%{customdata:+.2f}%",
-        hovertemplate="<b>%{label}</b><br>수익률 %{customdata:+.2f}%<br>시총 $%{value:,.3s}<extra></extra>",
-        textfont=dict(color="white"), pathbar=dict(visible=False),
+        texttemplate="%{customdata[1]}",
+        hovertemplate="<b>%{label}</b><br>수익률 %{customdata[0]:+.2f}%<br>시총 $%{value:,.3s}<extra></extra>",
+        textfont=dict(color="white", size=16), pathbar=dict(visible=False),
     ))
     fig.update_layout(height=height, margin=dict(l=0, r=0, t=8, b=0), paper_bgcolor="rgba(0,0,0,0)",
                       font=dict(color=_MUTED))

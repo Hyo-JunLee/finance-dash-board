@@ -149,11 +149,11 @@ def check_telegram():
     oldest_h, oldest = max(ages)
     status = OK if oldest_h <= 17 else WARN if oldest_h <= 30 else FAIL
     for label, path in (("10년물 판단", config.BOND_VIEW_FILE),):
-        try:  # 아침 08:30 하루 1회라 26시간까지 정상
+        try:  # 주간 정기(토) + 이벤트 때만 → 8일(192시간)까지 정상
             made = datetime.fromisoformat(json.loads(path.read_text())["generated_at"])
             hours = (datetime.now() - made).total_seconds() / 3600
-            parts.append(f"{label} {hours:.0f}시간 전")
-            if hours > 26 and status == OK:
+            parts.append(f"{label} {hours / 24:.0f}일 전 (주간)")
+            if hours > 192 and status == OK:
                 status = WARN
         except (FileNotFoundError, ValueError, KeyError):
             parts.append(f"{label} 없음")

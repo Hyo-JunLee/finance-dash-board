@@ -75,8 +75,14 @@ def _md(text: str) -> str:
     return text.replace("$", "\\$").replace("~", "\\~")  # 달러·물결이 수식·취소선으로 바뀌지 않게
 
 
+DRIVER_ICON = {"기대 단기금리 경로": "🏛️", "텀 프리미엄": "⏳", "실질금리": "📈", "기대인플레": "🔥"}
+_KO_WD = "월화수목금토일"
+
+
 def _ai_bond_card(window: str, attr, liq_text: str | None, liq_warn: bool) -> None:
-    """맨 위 AI 판단: 결론 → 설명 → 근거 | 규칙과 비교·확신도·판단을 바꿀 신호 → 참고 출처."""
+    """맨 위 AI 판단: 결론 → 요인 칩 → 설명 → (펼치기) 근거·규칙 비교·확신도·판단을 바꿀 신호·출처.
+    매일이 아니라 주간 정기(토) + 이벤트 때만 만든다 (data/bond_view_schedule.py)."""
+    from data.bond_view_schedule import next_weekly
     from data.telegram import load_summary
     view = load_summary(config.BOND_VIEW_FILE)
     v = (view or {}).get("windows", {}).get(window)
@@ -87,32 +93,41 @@ def _ai_bond_card(window: str, attr, liq_text: str | None, liq_warn: bool) -> No
             st.markdown(f"**🧭 {window} 판정 (규칙 기반)**")
             if attr is not None:
                 st.markdown(f"10년물 {attr.nominal:+.0f}bp · **{attr.verdict}** — 자세한 근거는 아래 '근거 ①'을 펼쳐 보세요.")
-            st.caption("AI 판단은 매일 08:30에 1주·1개월 기간으로 만듭니다. 이 기간은 규칙 판정만 있습니다.")
+            st.caption("AI 판단은 토요일 정기 + 큰 이벤트(CPI·고용·PCE·FOMC·10년물 급변) 다음 날 아침에 1주·1개월 기간으로 만듭니다.")
             return
         made = pd.Timestamp(view["generated_at"])
-        stale = made.date() != datetime.now().date()
-        st.caption(f"🧭 AI 판단 · {window} · {made:%m/%d %H:%M} 작성 (데이터 \\~{pd.Timestamp(v['panel1_end']):%m/%d})"
-                   + (" · :orange[오늘 것 아님]" if stale else ""))
+        age = (pd.Timestamp.now() - made).days
+        nxt = next_weekly(datetime.now().astimezone())
+        st.caption(f"🧭 AI 판단 · {window} · {made:%m/%d}({_KO_WD[made.weekday()]}) {made:%H:%M} 작성 · "
+                   f"{view.get('reason', '정기')} (데이터 \\~{pd.Timestamp(v['panel1_end']):%m/%d}) · "
+                   f"다음 정기 갱신 {nxt:%m/%d}({_KO_WD[nxt.weekday()]}) {nxt:%H:%M}"
+                   + (" · :orange[8일 넘게 지난 판단]" if age >= 8 else ""))
         st.markdown(f"#### {_md(v['headline'])}")
+        chips = []
+        for d in v.get("drivers", []):
+            up = d["direction"] == "상승"
+            label = f"{DRIVER_ICON.get(d['factor'], '')} {d['factor']} {'↑' if up else '↓'}" + (" · 주도" if d["role"] == "주도" else "")
+            chips.append(f":{'red' if up else 'blue'}-badge[{label}]")
+        conf = f":{CONF_COLOR.get(v['confidence'], 'gray')}-badge[확신도 {v['confidence']}]"
+        rule = f":{VS_RULE_COLOR.get(v['vs_rule'], 'gray')}-badge[규칙과 {v['vs_rule']}]"
+        st.markdown(" ".join(chips + [conf, rule]))
         st.markdown(_md(v["explanation"]))
-        left, right = st.columns([1, 1], gap="large")
-        with left:
-            st.markdown("**근거**  \n" + "  \n".join(f"· {_md(e)}" for e in v["evidence"]))
-        with right:
-            color = VS_RULE_COLOR.get(v["vs_rule"], "gray")
-            st.markdown(f"**규칙 판정과 비교** :{color}-badge[{v['vs_rule']}]  \n"
-                        f"규칙: {v['rule_verdict']}  \n{_md(v['vs_rule_reason'])}")
-            st.markdown(f"**확신도** :{CONF_COLOR.get(v['confidence'], 'gray')}-badge[{v['confidence']}]  \n"
-                        f"{_md(v['confidence_reason'])}")
-            if v["change_mind"]:
-                st.markdown("**판단을 바꿀 신호**  \n" + "  \n".join(f"· {_md(x)}" for x in v["change_mind"]))
-        note = "AI(Claude)가 아래 규칙 기반 근거와 최근 뉴스·리서치를 함께 읽고 쓴 판단입니다. 투자 권유가 아닙니다."
-        if v["sources"]:
-            note = "참고: " + " · ".join(f"[{x['kind']} · {x['title']}]({x['link']})" if x.get("link") else f"{x['kind']} · {x['title']}"
-                                       for x in v["sources"]) + " · " + note
-        if v.get("unverified_numbers"):
-            note += f" · :orange[데이터에서 확인되지 않은 숫자: {', '.join(v['unverified_numbers'])}]"
-        st.caption(note)
+        with st.expander("근거 · 규칙 판정과 비교 · 판단을 바꿀 신호", expanded=False):
+            left, right = st.columns([1, 1], gap="large")
+            with left:
+                st.markdown("**근거**  \n" + "  \n".join(f"· {_md(e)}" for e in v["evidence"]))
+                if v["change_mind"]:
+                    st.markdown("**판단을 바꿀 신호**  \n" + "  \n".join(f"· {_md(x)}" for x in v["change_mind"]))
+            with right:
+                st.markdown(f"**규칙 판정과 비교** {rule}  \n규칙: {v['rule_verdict']}  \n{_md(v['vs_rule_reason'])}")
+                st.markdown(f"**확신도** {conf}  \n{_md(v['confidence_reason'])}")
+            note = "AI(Claude)가 규칙 기반 근거·텀 프리미엄 모형 3종·최근 뉴스·리서치를 함께 읽고 쓴 판단입니다. 투자 권유가 아닙니다."
+            if v["sources"]:
+                note = "참고: " + " · ".join(f"[{x['kind']} · {x['title']}]({x['link']})" if x.get("link") else f"{x['kind']} · {x['title']}"
+                                           for x in v["sources"]) + " · " + note
+            if v.get("unverified_numbers"):
+                note += f" · :orange[데이터에서 확인되지 않은 숫자: {', '.join(v['unverified_numbers'])}]"
+            st.caption(note)
 
 
 def _ai_history(rb: pd.DataFrame) -> None:
@@ -122,7 +137,7 @@ def _ai_history(rb: pd.DataFrame) -> None:
     try:
         logs = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
     except FileNotFoundError:
-        st.caption("아직 기록이 없습니다. 매일 08:30 판단이 쌓입니다.")
+        st.caption("아직 기록이 없습니다. 주간 정기·이벤트 판단이 쌓입니다.")
         return
     nominal = rb["명목 10년"]
     rows = []
@@ -394,6 +409,70 @@ def _global_rates() -> None:
         show_chart(line_chart({c: cut(gr.series(hist, q, c, "30Y")) for c in ["미국", "영국", "독일", "일본"]},
                               "주요국 30년물 (장기물 동조화)", unit="%"))
 
+DECOMP_PERIODS = {"1주": pd.DateOffset(weeks=1), "1개월": pd.DateOffset(months=1), "3개월": pd.DateOffset(months=3),
+                  "6개월": pd.DateOffset(months=6), "YTD": "YTD", "1년": pd.DateOffset(years=1),
+                  "3년": pd.DateOffset(years=3), "5년": pd.DateOffset(years=5)}
+
+
+def _decomp_explorer() -> None:
+    """모형·만기·기간을 골라 실제 금리 / 추정 금리 / 기대 단기금리 경로 / 텀 프리미엄을 함께 본다."""
+    from data import term_models as tm
+    from ui import decomp_cum_chart, decomp_level_chart, decomp_waterfall
+    st.markdown("##### 📊 금리 분해 — 기대 단기금리 경로 vs 텀 프리미엄")
+    c1, c2, c3 = st.columns([2, 1.2, 4])
+    model = c1.segmented_control("모형", list(tm.MODELS), default="ACM", key="tm_model") or "ACM"
+    tenor = c2.segmented_control("만기", list(tm.TENORS), default="10년", key="tm_tenor") or "10년"
+    period = c3.segmented_control("기간 (기준일 대비)", list(DECOMP_PERIODS), default="3개월", key="tm_period") or "3개월"
+    try:
+        with st.spinner(f"{model} 모형 불러오는 중... (12시간마다 갱신)"):
+            df = tm.frame(model, tenor)
+    except Exception as e:
+        st.warning(f"{model} 모형을 불러오지 못했습니다: {e}")
+        return
+    last = df["실제 금리"].dropna().index[-1]
+    m_end = tm.model_end(df)
+    start = tm.window_start(m_end, DECOMP_PERIODS[period])  # 모형 공개 마지막 날을 끝으로 (KW는 주 1회라 1주 늦음)
+    view = df[df.index >= start - pd.Timedelta(days=7)]
+    cum = tm.cumulative(df, start)
+    ch = tm.change(df, start, m_end)
+    after = tm.change(df[["실제 금리"]], m_end, last)["실제 금리"]
+
+    with st.container(border=True):
+        st.markdown(f"**{tm.describe(ch, tenor)}**")
+        note = f"{model}: {tm.MODELS[model]} · 기간 {start:%Y-%m-%d} → {m_end:%m/%d}(모형 공개 마지막 날)"
+        if after is not None and m_end < last:
+            note += f" · 그 뒤 {last:%m/%d}까지 실제 금리 {after:+.0f}bp는 아직 분해 전"
+        st.caption(note)
+    l, r = st.columns([1, 2], gap="large")
+    with l:
+        if None not in (ch["실제 금리"], ch["기대 단기금리 경로"], ch["텀 프리미엄"]):
+            show_chart(decomp_waterfall(ch, f"{tenor}물 변화 분해 ({period}, ~{m_end:%m/%d})"))
+    with r:
+        show_chart(decomp_cum_chart(cum, f"누적 변화 (기준일 {start:%m/%d} = 0)", m_end))
+    show_chart(decomp_level_chart(view, f"{tenor}물 수준: 실제 vs 추정 금리 · 기대 단기금리 경로 · 텀 프리미엄 ({model})"))
+
+    rows = tm.compare(tenor, DECOMP_PERIODS[period])
+    ok = [x for x in rows if "오류" not in x and x.get("텀 프리미엄") is not None]
+    table = pd.DataFrame([{"모형": x["모형"], "기간": f"{x['시작일']:%m/%d}~{x['기준일']:%m/%d}",
+                           "실제 금리(bp)": x["실제 금리"], "기대경로(bp)": x["기대 단기금리 경로"],
+                           "텀 프리미엄(bp)": x["텀 프리미엄"]} for x in ok])
+    signs = {(x["텀 프리미엄"] > 0) for x in ok if abs(x["텀 프리미엄"]) >= 3}
+    if len(ok) >= 2:
+        agree = ("모형끼리 텀 프리미엄 방향이 엇갈림 → 해석 확신도 낮음" if len(signs) > 1
+                 else "모형 모두 텀 프리미엄 방향이 같음" if signs else "모형 모두 텀 프리미엄 변화가 3bp 미만")
+    else:
+        agree = ""
+    with st.expander(f"🔁 모형 3종 비교 ({tenor}물 · {period}) — {agree}" if agree else f"🔁 모형 3종 비교 ({tenor}물 · {period})"):
+        if not table.empty:
+            st.dataframe(table.style.format({c: "{:+.0f}" for c in table.columns if "bp" in c}, na_rep="-"),
+                         hide_index=True, width="stretch")
+        st.caption("모형마다 공개 마지막 날이 달라 같은 길이의 기간을 각자의 마지막 날 기준으로 계산 · "
+                   "텀 프리미엄 수준은 모형마다 크게 달라도 정상 — 같은 방향으로 움직였는지가 중요")
+        for x in rows:
+            if "오류" in x:
+                st.caption(f"{x['모형']}: 불러오기 실패 ({x['오류']})")
+
+
 tabs = st.tabs(["🧩 곡선 분해", "↕️ 곡선 움직임", "🌍 글로벌 금리", "🏦 국채 입찰", "💧 연준 유동성", "🇰🇷 한국 국채"])
 
 # ── 1. 곡선 분해 ─────────────────────────────────────
@@ -408,9 +487,10 @@ with tabs[0]:
 
     c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
     c1.markdown("##### 10년물 금리는 왜 움직였나")
-    c1.caption("맨 위는 AI 판단(매일 08:30), 아래 '근거'는 정해진 공식으로 계산한 규칙 기반 분해입니다.")
+    c1.caption("맨 위는 AI 판단(토요일 정기 + 큰 이벤트 다음 날), 아래 '근거'는 정해진 공식으로 계산한 규칙 기반 분해입니다.")
     window = c2.segmented_control("변화 기간", list(FLOW_JUDGE_WINDOWS), default="1개월", key="dec_win") or "1개월"
     ai_slot = st.container()  # AI 판단 카드: 아래 규칙 계산이 끝난 뒤 채운다
+    _decomp_explorer()
 
     with st.expander("🔍 근거 ① 규칙 기반 분해 — 실질금리·기대인플레 / 정책 기대·텀프리미엄", expanded=False):
         rb_chg = b.change_bp(rb, _since(rb.index[-1], CHANGE_WINDOWS[window]))
@@ -509,21 +589,20 @@ with tabs[0]:
         _ai_bond_card(window, attr if not acm.empty else None, liq_text if not acm.empty else None,
                       liq_warn if not acm.empty else False)
 
-    years = CHART_YEARS[st.segmented_control("차트 기간", list(CHART_YEARS), default="3년", key="dec_years") or "3년"]
-    l, r = st.columns(2, gap="large")
-    with l:
+    with st.expander("📈 명목 = 실질금리 + 기대인플레 (10년, 장기 추이)"):
+        years = CHART_YEARS[st.segmented_control("차트 기간", list(CHART_YEARS), default="3년", key="dec_years") or "3년"]
         d = _clip(rb, years)
         show_chart(line_chart({c: d[c] for c in d.columns}, "명목 = 실질 + 기대인플레 (10년)", unit="%"))
-    with r:
-        if not acm.empty:
-            d = _clip(acm, years)
-            show_chart(line_chart({c: d[c] for c in d.columns}, "ACM 분해 (10년)", unit="%", hline=0))
     with st.expander("개념 정리"):
         st.markdown(
             "- **실질금리(TIPS)**: 물가연동국채 금리. 인플레를 뺀 '진짜' 자금 비용으로, 성장 기대와 통화정책에 민감\n"
             "- **기대인플레(BEI)**: 명목 − 실질. 채권시장이 가격에 반영한 향후 10년 평균 인플레\n"
             "- **기대 단기금리 경로**: 앞으로 10년간 기준금리(단기금리)의 평균 예상치. 연준 정책 경로 기대\n"
-            "- **텀 프리미엄**: 단기채를 굴리는 대신 장기채를 들고 있는 위험(금리·인플레 불확실성, 수급)에 대한 추가 보상"
+            "- **텀 프리미엄**: 단기채를 굴리는 대신 장기채를 들고 있는 위험(금리·인플레 불확실성, 수급)에 대한 추가 보상\n"
+            "- **추정 금리 vs 실제 금리**: 모형은 무이표채 곡선을 적합한 값이라 재무부 이표채 종가와 몇 bp 다름 → '모형 오차'\n"
+            "- **모형 3종**: ACM(뉴욕 연은, 가격 회귀 기반) · Kim-Wright(연준, 서베이 금리 예상으로 보정) · "
+            "SF연은(Christensen-Rudebusch, 넬슨-시겔 구조). 같은 금리를 나누는 방식이 달라 텀 프리미엄 수준이 서로 다르므로 "
+            "**수준보다 방향·변화가 일치하는지**를 보는 게 핵심. D'Amico-Kim-Wei(DKW)는 공개 데이터가 없어 제외"
         )
 
 # ── 2. 곡선 움직임 ───────────────────────────────────

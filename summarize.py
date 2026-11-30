@@ -3,7 +3,7 @@
 1) 텔레그램 리서치 6개 채널 최근 24시간 글 → 채권·매크로 논점 3~5개
 2) 뉴스 헤드라인 최근 12시간 → 국내·해외 이슈 각 4~5개 (기사 수로 화제성 표시)
 3) 바이사이드 관점 5개 채널 최근 24시간 글 → '무엇이 일어났나'가 아니라 논지·시장 반영과의 차이·확인/반증 신호
-4) 10년물 판단 (08:30 실행에서만, 또는 --insight) → 규칙 기반 분해를 근거로 받아 맥락까지 보고 쉬운 말로 판단 + 규칙과 일치 여부 기록
+4) 10년물 판단 (매일 아님: 주간 정기·이벤트 때 alerts.py → data/bond_view_schedule.py, 수동은 --insight) → 규칙 기반 분해를 근거로 받아 맥락까지 보고 쉬운 말로 판단 + 규칙과 일치 여부 기록
 
 - API 키 대신 이 맥에 로그인된 Claude Code(`claude -p`)를 써서 별도 결제 없이 구독 사용 한도에서 처리
 - 도구는 모두 끄고(--tools ""), MCP도 불러오지 않으며(--strict-mcp-config), 정해진 JSON 형식으로만 받는다
@@ -335,6 +335,11 @@ BOND_SYSTEM = """너는 미국 국채 애널리스트이자 설명을 잘하는 
 - 공통 기간 분해(ACM 모형)는 며칠 늦게 공개된다. '최신 기준' 숫자와 크게 다르면 그 차이를 판단에 반영하고 짚어 준다.
 - 규칙 판정과 같은지 다른지(vs_rule)를 정하고, 다르면 왜 다르게 보는지 vs_rule_reason에 쓴다.
 - 맥락 자료(뉴스·리서치·관점)는 최근 하루치다. 기간 초반의 원인을 이것으로 지어내지 않는다.
+- '텀 프리미엄 모형 3종 비교'에서 모형끼리 기대경로·텀 프리미엄 방향이 같으면 확신도를 높이고, 엇갈리면 낮추고 그 사실을 짚는다.
+  모형마다 텀 프리미엄 수준은 원래 다르므로 수준이 아니라 변화 방향을 비교한다.
+- 2년물 분해는 '연준 정책 기대가 바뀌었는지'를 확인하는 보조 근거로 쓴다.
+- 이 판단은 매일이 아니라 주 1회(토요일)와 큰 이벤트(CPI·고용·PCE·FOMC·10년물 급변) 뒤에만 만든다.
+  '작성 이유'가 이벤트면 그 이벤트가 판단에 준 영향을 explanation에 한 문장 넣는다.
   원인으로 쓸 때는 context_ids에 그 id(예: N2, R1, B3)를 넣고, 데이터로 확인되지 않으면 '가능성'으로 쓴다.
 - 수급 스트레스가 '주의' 이상이거나 유동성 경고가 있으면 반드시 언급한다.
 
@@ -349,6 +354,8 @@ BOND_SYSTEM = """너는 미국 국채 애널리스트이자 설명을 잘하는 
   (예: 텀프리미엄(장기채를 오래 들고 있는 대가로 더 받는 금리)).
 - evidence: 판단을 받치는 근거 2~3개. 각각 짧은 한 문장에 숫자 하나 이상. (예: "BEI가 1개월간 22bp 내림.")
 - confidence: 높음/중간/낮음과 그 이유 한 문장 (예: 모형 데이터가 며칠 늦음, 움직임이 작음, 근거끼리 어긋남).
+- drivers: 금리를 움직인 요인 1~3개를 화면 칩으로 보여준다. factor(기대 단기금리 경로/텀 프리미엄/실질금리/기대인플레),
+  direction(상승/하락), role(주도/보조). 주도는 하나만. 움직임이 노이즈 수준이면 넣지 않는다.
 - change_mind: 이게 나오면 판단을 바꾸겠다는 관찰 가능한 신호 1~2개. (예: "BEI가 10bp 넘게 반등하면 물가 기대 약화 해석을 바꿈.")
 - 숫자는 아래 데이터에 있는 값만 그대로 쓴다. 새로 계산하지 않는다. 단정하지 않고 투자 권유를 하지 않는다."""
 _BOND_WINDOW_SCHEMA = {
@@ -360,9 +367,15 @@ _BOND_WINDOW_SCHEMA = {
         "confidence": {"type": "string", "enum": ["높음", "중간", "낮음"]}, "confidence_reason": {"type": "string"},
         "change_mind": {"type": "array", "items": {"type": "string"}},
         "context_ids": {"type": "array", "items": {"type": "string"}},
+        "drivers": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"factor": {"type": "string", "enum": ["기대 단기금리 경로", "텀 프리미엄", "실질금리", "기대인플레"]},
+                           "direction": {"type": "string", "enum": ["상승", "하락"]},
+                           "role": {"type": "string", "enum": ["주도", "보조"]}},
+            "required": ["factor", "direction", "role"], "additionalProperties": False}},
     },
     "required": ["headline", "explanation", "evidence", "vs_rule", "vs_rule_reason", "confidence", "confidence_reason",
-                 "change_mind", "context_ids"], "additionalProperties": False,
+                 "change_mind", "context_ids", "drivers"], "additionalProperties": False,
 }
 
 
@@ -386,12 +399,19 @@ def _context_items() -> tuple[str, dict]:
     return "\n".join(rows) or "- 맥락 자료 없음", items
 
 
-def summarize_bond_view() -> None:
+def summarize_bond_view(reason: str = "수동 실행") -> None:
+    """10년물 AI 판단. 매일이 아니라 주간 정기(토) + 이벤트 때만 (data/bond_view_schedule.py가 부름)."""
     from data.bond_story import WINDOWS, rule_snapshot, snapshot_text
     snaps = {w: rule_snapshot(w) for w in WINDOWS}
     context, items = _context_items()
-    text = (f"작성 시각: {datetime.now():%Y-%m-%d %H:%M} KST\n\n"
+    try:
+        from data.term_models import models_text
+        models = models_text(WINDOWS)
+    except Exception as e:
+        models = f"(불러오기 실패: {str(e)[:60]})"
+    text = (f"작성 시각: {datetime.now():%Y-%m-%d %H:%M} KST · 작성 이유: {reason}\n\n"
             + "\n\n".join(f"[규칙 기반 근거 · {w}]\n{snapshot_text(s)}" for w, s in snaps.items())
+            + f"\n\n[텀 프리미엄 모형 3종 비교 (ACM·Kim-Wright·SF연은, 2년·10년)]\n{models}"
             + f"\n\n[최근 발표 지표 (예상 대비)]\n{_recent_text()}\n\n[향후 40시간 미국 주요 일정 (KST)]\n{_calendar_text()}"
             + f"\n\n[맥락: 최근 하루 뉴스·리서치·관점 (id)]\n{context}")
     keys = {"1주": "week", "1개월": "month"}  # 스키마 키는 영문만 허용
@@ -413,6 +433,7 @@ def summarize_bond_view() -> None:
             "vs_rule_reason": v["vs_rule_reason"].strip(), "confidence": v["confidence"],
             "confidence_reason": v["confidence_reason"].strip(),
             "change_mind": [x.strip() for x in v["change_mind"] if x.strip()],
+            "drivers": [d for d in v.get("drivers", []) if d.get("factor")][:3],
             "sources": [{"id": i, **items[i]} for i in dict.fromkeys(v.get("context_ids", [])) if i in items],  # 없는 id는 버림
             "unverified_numbers": sorted({n for line in written for n in _NUM.findall(line) if n.replace(",", "") not in source_nums}),
             # 나중에 AI·규칙 비교와 사후 채점에 쓰는 기록
@@ -420,7 +441,7 @@ def summarize_bond_view() -> None:
             "fresh_nominal_bp": round(float(s["fresh"]["명목 10년"]), 1), "end": f"{s['end']:%Y-%m-%d}",
             "panel1_end": f"{s['panel1_end']:%Y-%m-%d}", "stress": s["stress"]["level"],
         }
-    payload = {"generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "windows": windows, "input": text,
+    payload = {"generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "reason": reason, "windows": windows, "input": text,
                "model": MODEL, "meta": meta}
     save(config.BOND_VIEW_FILE, "bond_views.jsonl", payload)
     log.info(f"[10년물 판단] " + " · ".join(f"{w}: {v['vs_rule']}" for w, v in windows.items())
@@ -460,10 +481,8 @@ def due_slot(now: datetime) -> datetime:
 
 
 def slot_jobs(slot: datetime) -> list:
-    jobs = [summarize_telegram, summarize_news, summarize_buyside]
-    if slot.hour < 11:  # 하루 2회 중 아침 08:30 회차에서만
-        jobs += [summarize_bond_view]  # 앞의 요약 결과도 재료로 쓰므로 마지막
-    return jobs
+    # 10년물 판단은 매일 돌리지 않는다 → 주간 정기 + 이벤트 (data/bond_view_schedule.py, alerts.py가 점검)
+    return [summarize_telegram, summarize_news, summarize_buyside]
 
 
 JOB_FILES = {"summarize_telegram": config.SUMMARY_FILE, "summarize_news": config.NEWS_SUMMARY_FILE,

@@ -11,8 +11,8 @@ def test_due_slot():
     assert sm.due_slot(datetime(2026, 11, 25, 7, 0)) == datetime(2026, 11, 24, 16, 0)
 
 
-def test_bond_view_only_in_morning_slot():
-    assert sm.summarize_bond_view in sm.slot_jobs(datetime(2026, 11, 25, 8, 30))
+def test_bond_view_not_in_daily_slots():  # 주간 정기·이벤트 때만 (data/bond_view_schedule.py)
+    assert sm.summarize_bond_view not in sm.slot_jobs(datetime(2026, 11, 25, 8, 30))
     assert sm.summarize_bond_view not in sm.slot_jobs(datetime(2026, 11, 25, 16, 0))
 
 

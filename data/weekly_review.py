@@ -6,6 +6,7 @@
    - 이번 주 중요 지표 결과(실제·예상·이전, ForexFactory+Nasdaq)와 🧠 발표 해석 한 줄
    - 국채 입찰 결과(응찰률·테일·평가) · FOMC 성명서·연준 인사 발언 판정 · 주식·달러·유가·금 주간 등락
    - 다음 주 일정: 중요 지표(Nasdaq), 국채 입찰 예정, 중앙은행 회의, 연준 인사 발언
+   - 🧭 10년물 AI 판단(채권 화면, 같은 토요일 먼저 작성)의 결론 → 리뷰가 인용
 2) claude -p 가 "~음/~함" 체로 리뷰 초안을 쓴다. 입력에 없는 숫자는 다시 요청 → 그래도 있으면 그 문장 삭제
 3) 결과: .cache/weekly_review.json(주별 누적) · collected/weekly/YYYY-MM-DD.md(직접 고쳐 쓰는 초안) · 텔레그램 요약
 """
@@ -224,6 +225,29 @@ def _next_week(nxt_mon: date, nxt_fri: date) -> list[str]:
     return out
 
 
+def bond_view(fri: date) -> dict | None:
+    """그 주 금요일 이후 만든 10년물 AI 판단(채권 화면) — 주간 리뷰가 인용."""
+    try:
+        v = json.loads(config.BOND_VIEW_FILE.read_text())
+    except Exception:
+        return None
+    if datetime.fromisoformat(v["generated_at"]).date() < fri:
+        return None
+    return v
+
+
+def _bond_view(fri: date) -> list[str]:
+    v = bond_view(fri)
+    if not v:
+        return ["(이번 주 판단 없음)"]
+    out = [f"작성: {v['generated_at']} KST · 이유: {v.get('reason', '-')}"]
+    for w, x in v.get("windows", {}).items():
+        drv = ", ".join(f"{d['factor']} {d['direction']}({d['role']})" for d in x.get("drivers", []))
+        out.append(f"{w}: {x['headline']} / {x['explanation']}" + (f" / 요인: {drv}" if drv else "")
+                   + f" / 확신도 {x['confidence']}")
+    return out
+
+
 def build_facts(fri: date) -> tuple[str, dict]:
     mon, prev = fri - timedelta(days=4), fri - timedelta(days=7)
     nxt_mon, nxt_fri = fri + timedelta(days=3), fri + timedelta(days=7)
@@ -238,6 +262,7 @@ def build_facts(fri: date) -> tuple[str, dict]:
         sections["미 국채 (금요일 종가 vs 직전 금요일)"], info["have_friday"] = _rates(fri, prev)
     except Exception as e:
         sections["미 국채 (금요일 종가 vs 직전 금요일)"], info["have_friday"] = [f"(불러오기 실패: {str(e)[:60]})"], False
+    put("10년물 AI 판단 (채권 화면, 텀 프리미엄 모형 분해 기반)", lambda: _bond_view(fri))
     put("FOMC 확률·시장 금리 경로 1주 변화", lambda: _fedwatch_next(fri) + _path(fri))
     put("이번 주 지표·발표 해석", lambda: _releases(mon, fri))
     try:
@@ -266,6 +291,8 @@ SYSTEM = """너는 미국 채권·매크로 리서치 애널리스트다. 한 �
 - 2년물(정책 기대)과 10년물(성장·물가·텀프리미엄)을 구분하고, 곡선이 스티프닝/플래트닝(불/베어)인지 짚는다.
 - 원인은 단정하지 말고 "~로 해석됨", "~영향으로 보임" 정도로. 입력에 없는 뉴스·사건을 덧붙이지 않는다.
 - 각 항목은 2~4문장. 해당 재료가 없으면 짧게 "특이 사항 없음."
+- '10년물 AI 판단'이 있으면 rates 항목 첫 문장에서 그 1주 결론을 인용한다(예: "채권 화면 판단: ~로 봄.").
+  다른 숫자와 어긋나면 그 점을 짚는다. 판단이 없으면 언급하지 않는다.
 
 항목
 - headline: 이번 주를 한 줄로 (예: "고용 서프라이즈에 2년물 주도 베어 플래트닝, 12월 인상 확률 확대")
@@ -315,6 +342,8 @@ def markdown(fri: date, r: dict) -> str:
     mon = fri - timedelta(days=4)
     lines = [f"# 주간 채권·매크로 리뷰 ({mon:%m/%d}~{fri:%m/%d})", "", f"**{r['headline']}**", ""]
     lines += [f"- {s}" for s in r["summary"]] + [""]
+    if r.get("bond_view"):
+        lines += [f"> 🧭 10년물 판단(채권 화면): {r['bond_view']}", ""]
     for k, title in SECTIONS:
         lines += [f"## {title}", r[k], ""]
     lines += ["## 🗓️ 다음 주 체크포인트"] + [f"- {s}" for s in r["next_week"]] + ["", "## 🧭 관점", r["takeaway"], "",
@@ -324,7 +353,10 @@ def markdown(fri: date, r: dict) -> str:
 
 def telegram_text(fri: date, r: dict) -> str:
     lines = [f"📝 주간 채권·매크로 리뷰 ({fri - timedelta(days=4):%m/%d}~{fri:%m/%d})", r["headline"], ""]
-    lines += [f"• {s}" for s in r["summary"]] + ["", "🗓️ 다음 주"] + [f"• {s}" for s in r["next_week"][:5]]
+    lines += [f"• {s}" for s in r["summary"]]
+    if r.get("bond_view"):
+        lines += ["", f"🧭 10년물 판단: {r['bond_view']}"]
+    lines += ["", "🗓️ 다음 주"] + [f"• {s}" for s in r["next_week"][:5]]
     return "\n".join(lines)
 
 
@@ -338,7 +370,10 @@ def load() -> dict:
 def run(fri: date, send=None, log=None, channel=None) -> dict:
     facts, info = build_facts(fri)
     data, meta = write(facts)
+    bv = bond_view(fri)
+    week = (bv or {}).get("windows", {}).get("1주")
     r = {**data, "facts": facts, "have_friday": info.get("have_friday"), "meta": meta,
+         "bond_view": week["headline"] if week else None,
          "generated_at": datetime.now().isoformat(timespec="seconds")}
     store = load()
     store[fri.isoformat()] = r

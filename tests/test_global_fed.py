@@ -156,3 +156,48 @@ def test_vote_counts():
             "who preferred to lower the target range by 1/2 percentage point; and Austan D. Goolsbee, who preferred no change."]
     assert fc.vote_counts(vote) == "찬성 5명 · 반대 2명"
     assert fc.vote_counts([], "by a 10 – 2 vote") == "찬성 10명 · 반대 2명"
+
+
+# ── 텀 프리미엄 모형 · 10년물 판단 일정 ─────────────────
+def test_parse_kw_and_components():
+    from data import term_models as tm
+    csv = ('"Data on the nominal term structure model"\nMnemonics,"",""\n\n'
+           "Date,THREEFY1000.B,THREEFYTP1000.B\n2026-11-13,4.90,0.80\n2026-11-20,4.95,0.89\n")
+    raw = tm.parse_kw(csv)
+    c = tm.components(raw, "KW", 10)
+    assert round(c["기대 단기금리 경로"].iloc[-1], 2) == 4.06 and c["텀 프리미엄"].iloc[-1] == 0.89
+
+
+def test_cumulative_change_and_describe():
+    from data import term_models as tm
+    idx = pd.to_datetime(["2026-11-02", "2026-11-09", "2026-11-16", "2026-11-23"])
+    df = pd.DataFrame({"실제 금리": [4.0, 4.1, 4.2, 4.3], "기대 단기금리 경로": [3.5, 3.6, 3.65, None],
+                       "텀 프리미엄": [0.5, 0.5, 0.55, None]}, index=idx)
+    cum = tm.cumulative(df, pd.Timestamp("2026-11-05"))
+    assert round(cum["실제 금리"].iloc[-1]) == 30 and round(cum["기대 단기금리 경로"].dropna().iloc[-1]) == 15
+    ch = tm.change(df, pd.Timestamp("2026-11-05"), pd.Timestamp("2026-11-16"))
+    assert round(ch["실제 금리"]) == 20 and round(ch["텀 프리미엄"]) == 5
+    assert "기대 단기금리 경로(연준 정책 기대)가 주도" in tm.describe(ch, "10년")
+    assert "뚜렷한 주도 요인 없음" in tm.describe({"실제 금리": 2, "기대 단기금리 경로": 1, "텀 프리미엄": 1}, "2년")
+
+
+def test_bond_view_event_reason():
+    from data import bond_view_schedule as bs
+    last = datetime(2026, 12, 10, 8, 40, tzinfo=KST)
+    now = datetime(2026, 12, 11, 8, 35, tzinfo=KST)  # 금요일 아침
+    cpi = [{"created": "2026-12-10T09:05:00-05:00", "events": ["CPI", "Core CPI", "Initial Jobless Claims"]}]
+    assert bs.event_reason(now, last, cpi, [], None) == "이벤트: CPI"
+    assert bs.event_reason(now, last, [], [date(2026, 12, 9)], None) is None        # 지난 판단 전 FOMC
+    assert bs.event_reason(now, last, [], [date(2026, 12, 10)], None) == "이벤트: FOMC"
+    y = pd.Series([4.10, 4.22], index=pd.to_datetime(["2026-12-09", "2026-12-10"]))
+    assert bs.event_reason(now, last, [], [], y) == "이벤트: 10년물 하루 +12bp(12/10)"
+    assert bs.event_reason(now.replace(hour=8, minute=0), last, cpi, [], None) is None  # 08:30 전
+    assert bs.event_reason(now, now.replace(hour=8, minute=31), cpi, [], None) is None  # 오늘 이미 함
+
+
+def test_bond_view_weekly_due():
+    from data import bond_view_schedule as bs
+    sat = datetime(2026, 12, 5, 9, 30, tzinfo=KST)
+    assert bs.weekly_due(sat, datetime(2026, 12, 4, 8, 40, tzinfo=KST))
+    assert not bs.weekly_due(sat, datetime(2026, 12, 5, 9, 10, tzinfo=KST))
+    assert bs.next_weekly(datetime(2026, 12, 3, 12, 0, tzinfo=KST)) == datetime(2026, 12, 5, 9, 0, tzinfo=KST)
