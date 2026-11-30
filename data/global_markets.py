@@ -90,8 +90,7 @@ def get_closes(tickers: tuple[str, ...], period: str = "2y") -> pd.DataFrame:
 
 @st.cache_data(ttl=config.TTL_PRICE, show_spinner=False)
 def _closes(tickers: tuple[str, ...], period: str) -> pd.DataFrame:
-    df = yf.download(list(tickers), period=period, auto_adjust=True, progress=False, threads=True)["Close"]
-    df = df if isinstance(df, pd.DataFrame) else df.to_frame(tickers[0])
+    df = _download_filled(list(tickers), period=period, auto_adjust=True)
     if df.dropna(how="all").empty:  # Yahoo가 순간적으로 빈 결과를 주면 예외 → 빈 표가 캐시에 남지 않게
         raise RuntimeError(f"Yahoo 종가 빈 응답: {', '.join(tickers[:3])}…")
     if len(df) and df.iloc[-1].isna().any():
@@ -225,19 +224,35 @@ PRE, REGULAR, POST, POST_END = "04:00", "09:30", "16:00", "20:00"  # 뉴욕 현�
 EXT_LIVE_AGE = pd.Timedelta(minutes=30)  # 마지막 시간외 봉이 이보다 오래되면 '진행 중'으로 보지 않음
 
 
+_LAST_GOOD: dict[tuple, pd.Series] = {}  # (조회 조건, 종목) → 마지막으로 성공한 시세. 프로세스 안에서만 유지
+
+
 def _download_filled(tickers: list[str], **kw) -> pd.DataFrame:
-    """yf.download 일괄 조회. Yahoo가 여러 종목을 한 번에 받을 때 일부 종목을 비워 보내는 경우가 있어
-    빈 종목만 한 번 더 받아 채운다."""
-    def get(ts):
-        df = yf.download(ts, progress=False, threads=True, **kw)["Close"]
+    """yf.download 일괄 조회 + 빠진 종목 보충.
+    yfinance는 종목별 시간대를 sqlite 캐시(tkr-tz.db)에서 먼저 찾는데, 수십 종목을 병렬로 받으면 스레드끼리
+    그 파일을 동시에 열다 'unable to open database file'로 일부 종목이 통째로 비어 온다.
+    → 빠진 종목만 순차(threads=False)로 다시 받고, 그래도 비면 직전에 성공한 값을 쓴다."""
+    def get(ts, threads):
+        df = yf.download(ts, progress=False, threads=threads, **kw)["Close"]
         return df if isinstance(df, pd.DataFrame) else df.to_frame(ts[0])
-    df = get(tickers)
-    missing = [t for t in tickers if t not in df or df[t].isna().all()]
+
+    def empty(df):
+        return [t for t in tickers if t not in df or df[t].isna().all()]
+
+    df = get(tickers, True)
+    missing = empty(df)
     if missing:
         try:
-            df = df.drop(columns=[t for t in missing if t in df]).join(get(missing), how="outer")
+            df = df.drop(columns=[t for t in missing if t in df]).join(get(missing, False), how="outer")
         except Exception:
             pass
+    key = tuple(sorted((k, str(v)) for k, v in kw.items()))
+    for t in tickers:
+        if t in df and df[t].notna().any():
+            _LAST_GOOD[(key, t)] = df[t]
+    stale = {t: _LAST_GOOD[(key, t)] for t in empty(df) if (key, t) in _LAST_GOOD}
+    if stale:
+        df = df.drop(columns=[t for t in stale if t in df]).join(pd.DataFrame(stale), how="outer")
     return df
 
 

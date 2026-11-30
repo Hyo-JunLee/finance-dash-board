@@ -30,6 +30,8 @@ def _ret_color(v) -> str:
 
 
 def _since(df: pd.DataFrame, period) -> pd.DataFrame:
+    if df.empty:
+        return df
     last = df.index[-1]
     start = pd.Timestamp(year=last.year, month=1, day=1) if period == "YTD" else last - period
     return df[df.index >= start]
@@ -212,12 +214,17 @@ def _quote_section() -> None:
         if search:
             q = q[q["종목"].str.contains(search, case=False) | q["티커"].str.contains(search, case=False)]
         q = q.sort_values("시가총액($bn)", ascending=False, na_position="last")
+        # 프리마켓·애프터마켓 중엔 시간외 등락률·가격을 종목 바로 옆으로 (휴대폰에서 가로 스크롤 없이 보이게)
+        extended = gm.market_session(pd.Timestamp.now(tz=gm.NY)) in ("프리마켓", "애프터마켓")
+        order = (["종목", "시간외 등락률", "시간외 가격", "등락률", "현재가", "시간외 시각", "시간외 구분", "전일 대비",
+                  "티커", "섹터", "시가총액($bn)", "상태", "기준 시각"] if extended else None)
         st.dataframe(
             q.style.map(_ret_color, subset=["전일 대비", "등락률", "시간외 등락률"])
             .format({"현재가": "${:,.2f}", "전일 대비": "{:+,.2f}", "등락률": "{:+.2f}%", "시가총액($bn)": "{:,.0f}",
                      "시간외 가격": "${:,.2f}", "시간외 등락률": "{:+.2f}%",
                      "기준 시각": "{:%m/%d %H:%M}", "시간외 시각": "{:%m/%d %H:%M}"}, na_rep="-"),
-            hide_index=True, width="stretch", height=min(38 + 35 * len(q), 38 + 35 * 15),
+            hide_index=True, width="stretch", height=min(38 + 35 * len(q), 38 + 35 * 15), column_order=order,
+            column_config={"종목": st.column_config.TextColumn(pinned=True)},
         )
         live = (quotes["상태"] != "마감").sum()
         st.caption(f"{len(q)}개 종목 · 전 거래일 정규장 종가 대비 · 기준 시각은 한국 시간 "
@@ -293,13 +300,19 @@ with left:
 
 with right:
     style_tickers = tuple(sorted({t for pair in gm.STYLE_PAIRS.values() for t in pair}))
-    style = _since(gm.get_closes(style_tickers).ffill(), CHART_PERIODS[chart_period]).dropna()
+    style = _since(gm.get_closes(style_tickers).ffill(), CHART_PERIODS[chart_period])
     ratios = {}
     for label, (num, den) in gm.STYLE_PAIRS.items():
-        r = style[num] / style[den]
-        ratios[label] = r / r.iloc[0] * 100
-    show_chart(line_chart(ratios, f"스타일 상대강도 (시작 = 100, {chart_period})", hline=100, decimals=1,
-                          height=400))
+        if num not in style or den not in style:  # Yahoo가 일괄 조회에서 종목을 비워 보낼 때
+            continue
+        r = (style[num] / style[den]).dropna()
+        if len(r):
+            ratios[label] = r / r.iloc[0] * 100
+    if not ratios:
+        st.warning("스타일 ETF 시세를 불러오지 못했습니다 (잠시 후 새로고침)")
+    else:
+        show_chart(line_chart(ratios, f"스타일 상대강도 (시작 = 100, {chart_period})", hline=100, decimals=1,
+                              height=400))
     st.caption("100보다 위로 오르면 앞쪽(분자)이 상대적으로 강세")
 
 names = {v[0]: k for k, v in gm.INDICES.items()}
