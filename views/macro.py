@@ -194,6 +194,83 @@ def _fed_comms(today) -> None:
             st.caption("아직 분석된 연설이 없습니다 (alerts.py가 10분마다 새 연설을 분석).")
 
 
+CITI_PERIODS = {"6개월": 6, "1년": 12, "2년": 24}
+
+
+def _citi_surprise() -> None:
+    """씨티식 서프라이즈 지수: 지표별로 표준화한 서프라이즈의 3개월 지수가중 평균 (data/surprise.py)."""
+    from data.rates import NOMINAL, get_treasury_curve
+    from data.surprise import HALF_LIFE_DAYS, WINDOW_DAYS, citi_series, contributions
+    from ui import dual_axis_chart
+    c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
+    c1.markdown("##### 📈 서프라이즈 지수 (씨티 방식) — 최근 발표가 예상보다 얼마나 좋았나·높았나")
+    months = CITI_PERIODS[c2.segmented_control("기간", list(CITI_PERIODS), default="1년", key="citi_period") or "1년"]
+    with st.spinner("2년치 발표치 불러오는 중... (처음 한 번만 수 분, 이후엔 새 날짜만)"):
+        z, idx = citi_series(110)
+    if z.empty or idx.empty:
+        st.info("서프라이즈 데이터를 불러오지 못했습니다.")
+        return
+    start = pd.Timestamp.now().normalize() - pd.DateOffset(months=months)
+    idx = idx[idx.index >= start]
+    if idx.empty:
+        st.info("지수를 계산할 발표가 부족합니다.")
+        return
+    last = idx.ffill().iloc[-1]
+    month_ago = idx[idx.index <= idx.index[-1] - pd.Timedelta(days=30)].ffill()
+    prev = month_ago.iloc[-1] if len(month_ago) else last
+    cols = st.columns(4)
+    for col, g, good in ((cols[0], "성장", "경기에 좋게"), (cols[1], "물가", "높게")):
+        v = last.get(g)
+        if v is None or v != v:
+            continue
+        col.metric(f"{g} 서프라이즈 지수", f"{v:+.0f}", f"1개월 전 대비 {v - prev.get(g, v):+.0f}", delta_color="off",
+                   delta_arrow="off", border=True,
+                   help=f"+면 최근 {WINDOW_DAYS}일 발표가 예상보다 {good} 나왔다는 뜻. 100 = 평균 1 표준편차만큼 서프라이즈")
+    curve = get_treasury_curve((start - pd.DateOffset(months=4)).date(), NOMINAL)
+    y2 = curve["2 Yr"].dropna()
+    y2_3m = ((y2 - y2.shift(63)) * 100).dropna()
+    y2_3m = y2_3m[y2_3m.index >= start]
+    g = idx["성장"].dropna() if "성장" in idx else pd.Series(dtype=float)
+    both = pd.concat([g, y2_3m], axis=1, join="inner").dropna()
+    corr = both.corr().iloc[0, 1] if len(both) > 20 else float("nan")
+    cols[2].metric("2년물 3개월 변화", f"{y2_3m.iloc[-1]:+.0f}bp" if len(y2_3m) else "-", border=True,
+                   help="재무부 종가 기준 63영업일 변화")
+    cols[3].metric("성장 지수 ↔ 2년물 3개월 변화 상관", f"{corr:+.2f}" if corr == corr else "-", border=True,
+                   help="선택한 기간의 일별 상관. +일수록 '지표가 예상보다 좋으면 2년물이 오르는' 관계가 뚜렷함")
+
+    def _read(v, up, down):
+        if v != v:
+            return "-"
+        if abs(v) < 15:
+            return "예상과 비슷하게 나오는 중(±15 이내)"
+        return ("크게 " if abs(v) >= 50 else "") + (up if v > 0 else down)
+    st.markdown(f"**지금 읽기**: 성장 지표는 {_read(last.get('성장', float('nan')), '예상보다 좋게 나오는 중', '예상보다 나쁘게 나오는 중')}, "
+                f"물가 지표는 {_read(last.get('물가', float('nan')), '예상보다 높게 나오는 중', '예상보다 낮게 나오는 중')}.")
+    l, r = st.columns(2, gap="large")
+    with l:
+        show_chart(line_chart({k: idx[k].dropna() for k in ("성장", "물가") if k in idx},
+                              "성장·물가 서프라이즈 지수", hline=0, decimals=0, height=300))
+    with r:
+        show_chart(dual_axis_chart({"성장 서프라이즈 지수 (왼쪽)": g}, {"2년물 3개월 변화 (오른쪽, bp)": y2_3m},
+                                   "성장 서프라이즈 vs 2년물 금리", right_unit="bp", height=300))
+    with st.expander("🔍 지금 지수에 크게 기여한 발표"):
+        asof = idx.index[-1]
+        a, b2 = st.columns(2, gap="large")
+        for col, grp in ((a, "성장"), (b2, "물가")):
+            con = contributions(z, asof, grp)
+            if con.empty:
+                continue
+            with col:
+                st.markdown(f"**{grp}**")
+                st.dataframe(con[["발표(KST)", "지표", "실제", "예상", "z", "기여"]].style.format({"z": "{:+.1f}", "기여": "{:+.0f}"}),
+                             hide_index=True, width="stretch",
+                             column_config={"발표(KST)": st.column_config.DatetimeColumn(format="MM/DD")})
+    st.caption(f"계산: 발표마다 (실제 − 예상)을 그 지표의 과거 서프라이즈 표준편차로 나눠 z로 만들고(±3에서 자름), "
+               f"최근 {WINDOW_DAYS}일 z를 반감기 {HALF_LIFE_DAYS}일로 가중 평균 × 100. 실업률·실업수당 청구는 높을수록 "
+               "경기에 나빠 부호를 뒤집음. 성장 = 고용·주택·성장·소비·심리·제조업, 물가 = 물가 지표. "
+               "씨티 지수의 지표 가중치(시장 영향도)는 비공개라 모든 지표를 같은 무게로 둠. 출처: Nasdaq 경제 캘린더")
+
+
 st.html(RELEASE_CSS)  # 카드 배지·발표 현황 보드 공용 스타일
 @st.fragment(run_every="60s")  # 1분마다 다시 그림: 발표 시간대엔 2분 캐시라 ⚡속보가 바로 반영, 그 밖엔 캐시 그대로라 가벼움
 def _body() -> None:
@@ -430,6 +507,9 @@ def _body() -> None:
 
     # ── 서프라이즈 ───────────────────────────────────────
     with tabs[5]:
+        _citi_surprise()
+        st.divider()
+        st.markdown("##### 발표별 서프라이즈 (최근 12주)")
         c1, c2 = st.columns([1, 3], vertical_alignment="bottom")
         weeks = {"4주": 4, "8주": 8, "12주": 12}[c1.segmented_control("기간", ["4주", "8주", "12주"], default="8주",
                                                                     key="sup_weeks") or "8주"]

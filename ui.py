@@ -311,6 +311,50 @@ def decomp_waterfall(ch: dict, title: str, height: int = 340):
     return fig
 
 
+def event_chart(summ, current=None, current_label: str = "", title: str | None = None, unit: str = "bp",
+                height: int = 300):
+    """FOMC 이벤트 스터디: 과거 평균 경로(선) + 25~75% 구간(음영) + 이번 회의(주황). x = 결정일 기준 영업일."""
+    import plotly.graph_objects as go
+    x = list(summ.index)
+    fig = go.Figure()
+    fig.add_scatter(x=x, y=summ["상위75%"], mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip")
+    fig.add_scatter(x=x, y=summ["하위25%"], mode="lines", line=dict(width=0), fill="tonexty",
+                    fillcolor="rgba(57,135,229,0.18)", name="과거 25~75%", hoverinfo="skip")
+    fig.add_scatter(x=x, y=summ["평균"], mode="lines", name=f"과거 평균 ({int(summ['회의 수'].max())}회)",
+                    line=dict(color="#3987e5", width=2), hovertemplate="t%{x:+d}: %{y:+.1f}" + unit)
+    if current is not None and current.notna().any():
+        c = current.dropna()
+        fig.add_scatter(x=list(c.index), y=c.values, mode="lines+markers", name=current_label,
+                        line=dict(color="#f0a35a", width=2.5), marker=dict(size=5),
+                        hovertemplate="t%{x:+d}: %{y:+.1f}" + unit)
+    fig.add_vline(x=0, line=dict(color=_MUTED, width=1, dash="dot"))
+    fig.add_hline(y=0, line=dict(color=_MUTED, width=1))
+    fig = _base_layout(fig, title, unit, height, legend=True)
+    fig.update_layout(hovermode="x unified")
+    fig.update_xaxes(tickvals=[-10, -5, 0, 5, 10], ticktext=["t−10", "t−5", "결정일", "t+5", "t+10"], range=[-10.5, 10.5])
+    fig.update_yaxes(ticksuffix=unit, showgrid=True, gridcolor=_GRID)
+    return fig
+
+
+def dual_axis_chart(left: dict, right: dict, title: str | None = None, left_unit: str = "", right_unit: str = "",
+                    height: int = 300):
+    """왼쪽 축 시리즈들(실선) + 오른쪽 축 시리즈들(점선). {이름: Series}."""
+    import plotly.graph_objects as go
+    fig = go.Figure()
+    for (name, s), color in zip(left.items(), SERIES_COLORS):
+        fig.add_scatter(x=s.index, y=s.values, name=name, mode="lines", line=dict(color=color, width=2),
+                        hovertemplate=f"%{{y:+.0f}}{left_unit}")
+    for (name, s), color in zip(right.items(), ["rgba(255,255,255,0.75)", "#f0a35a"]):
+        fig.add_scatter(x=s.index, y=s.values, name=name, mode="lines", yaxis="y2",
+                        line=dict(color=color, width=1.5, dash="dot"), hovertemplate=f"%{{y:+.0f}}{right_unit}")
+    fig.add_hline(y=0, line=dict(color=_MUTED, width=1))
+    fig = _base_layout(fig, title, left_unit, height, legend=True)
+    fig.update_yaxes(showgrid=True, gridcolor=_GRID)
+    fig.update_layout(yaxis2=dict(overlaying="y", side="right", showgrid=False, ticksuffix=right_unit, tickformat=".0f",
+                                  zeroline=False, color=_MUTED))
+    return fig
+
+
 def treemap(df, color_range: float, height: int = 620, root: str = "S&P 500 대형주"):
     """섹터 > 종목 트리맵. 크기=시가총액, 색=수익률(%). 섹터·전체 수익률은 시총 가중 평균."""
     import plotly.graph_objects as go

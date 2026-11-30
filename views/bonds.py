@@ -1,5 +1,6 @@
 from datetime import datetime
 
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -473,7 +474,97 @@ def _decomp_explorer() -> None:
                 st.caption(f"{x['모형']}: 불러오기 실패 ({x['오류']})")
 
 
-tabs = st.tabs(["🧩 곡선 분해", "↕️ 곡선 움직임", "🌍 글로벌 금리", "🏦 국채 입찰", "💧 연준 유동성", "🇰🇷 한국 국채"])
+EVENT_SAMPLES = {"2016년~": None, "최근 5년": 5, "최근 3년": 3}
+
+
+def _fomc_event() -> None:
+    """FOMC 전후 이벤트 스터디: 과거 회의 전후 평균 경로 vs 이번 회의 (data/fomc_event.py)."""
+    from datetime import date
+    from data import fomc_event as fe
+    from data.fred import fetch_series
+    from ui import event_chart
+    st.markdown("##### 🏛️ FOMC 전후 금리는 보통 어떻게 움직였나 — 과거 평균 vs 이번 회의")
+    with st.spinner("2016년 이후 국채 금리·회의 결과 불러오는 중..."):
+        curve = get_treasury_curve(date(2015, 11, 1), NOMINAL)
+        try:
+            tp = b.acm_10y()["텀 프리미엄"]
+        except Exception:
+            tp = None
+        panel = fe.series_panel(curve, tp)
+        tgt = fetch_series("DFEDTARU")
+        all_m = fe.meetings()
+    today = date.today()
+    past = [d for d in all_m if d < today and pd.Timestamp(d) <= panel.index[-1]]
+    upcoming = [d for d in all_m if d >= today]
+    kinds = {d: fe.decision(tgt, d) for d in past}
+    # 이번 회의: 다음 회의가 2주(10영업일) 안이면 그 회의(진행 중), 아니면 가장 최근 회의
+    nxt = upcoming[0] if upcoming else None
+    pre = nxt is not None and np.busday_count(today, nxt) <= fe.BEFORE
+    cur = nxt if pre else past[-1]
+
+    c1, c2, c3 = st.columns([3, 2, 2])
+    kind = c1.segmented_control("과거 회의 결정", ["전체", "동결", "인하", "인상"], default="전체", key="ev_kind") or "전체"
+    sample = c2.segmented_control("표본", list(EVENT_SAMPLES), default="2016년~", key="ev_sample") or "2016년~"
+    base_label = c3.segmented_control("기준(= 0)", ["회의 전날", "회의 2주 전"],
+                                      default="회의 2주 전" if pre else "회의 전날", key="ev_base") or "회의 전날"
+    base_k = -1 if base_label == "회의 전날" else -fe.BEFORE
+    yrs = EVENT_SAMPLES[sample]
+    pool = [d for d in past if d != cur and (yrs is None or d >= today.replace(year=today.year - yrs))
+            and (kind == "전체" or kinds.get(d) == kind)]
+    if not pool:
+        st.info("조건에 맞는 과거 회의가 없습니다.")
+        return
+    cur_kind = "결정 전" if cur not in kinds else kinds[cur]
+    cur_label = f"이번 회의 {cur:%m/%d} ({cur_kind})"
+    try:
+        from data.fedwatch import fedwatch
+        fw = fedwatch(today)
+        fw_txt = (f" · 시장 확률(FedWatch 방식): 인하 {fw[0]['인하']:.0%} · 동결 {fw[0]['동결']:.0%} · 인상 {fw[0]['인상']:.0%}"
+                  if fw and pre else "")
+    except Exception:
+        fw_txt = ""
+
+    notes = []
+    grid = [st.columns(2, gap="large"), st.columns(2, gap="large")]
+    for (col_name, unit_note), slot in zip((("2년", "정책 기대"), ("10년", "장기물"), ("10Y−2Y", "곡선"),
+                                            ("10년 텀 프리미엄", "ACM, 며칠 늦게 공개")), [*grid[0], *grid[1]]):
+        if col_name not in panel or panel[col_name].dropna().empty:
+            continue
+        paths = fe.windows(panel, col_name, pool, base_k=base_k)
+        now_path = fe.windows(panel, col_name, [cur], base_k=base_k)
+        current = now_path[cur] if cur in now_path else None
+        summ = fe.summary(paths)
+        with slot:
+            show_chart(event_chart(summ, current, cur_label, f"{col_name} ({unit_note})", height=280))
+        if current is not None and current.notna().any():
+            k = int(current.dropna().index[-1])
+            hist = paths.loc[k].dropna()
+            v = current.dropna().iloc[-1]
+            if len(hist) >= 5 and k != base_k:
+                pct = (hist < v).mean() * 100
+                notes.append(f"{col_name} t{k:+d}까지 {v:+.0f}bp (과거 같은 시점 평균 {round(hist.mean()) + 0:+d}bp, "
+                             f"과거 회의의 {pct:.0f}%보다 큼)")
+    with st.container(border=True):
+        st.markdown(f"**{cur_label}** · 비교: {kind} 회의 {len(pool)}회 ({sample}){fw_txt}")
+        if notes:
+            st.markdown("  \n".join(f"· {n}" for n in notes))
+        st.caption(f"기준 = {base_label} 종가 · 결정일(t=0) 종가부터 성명서(미 동부 14:00) 반응 포함 · "
+                   "음영 = 과거 회의 25~75% 범위 · 결정 구분은 연방기금 목표 상단(FRED) 변화 · 긴급 회의(2020-03) 제외")
+
+    with st.expander("📋 회의별 반응 (최근 16회)"):
+        recent = [d for d in past if d >= date(2016, 1, 1)][-16:]
+        tbl = fe.reaction_table(panel, recent, kinds)
+        if not tbl.empty:
+            num = [c for c in tbl.columns if c not in ("회의", "결정")]
+            avg = tbl.groupby("결정")[num].mean().round(1)
+            st.dataframe(tbl.style.format({c: "{:+.0f}" for c in num}, na_rep="-"), hide_index=True, width="stretch",
+                         column_config={"회의": st.column_config.DateColumn(format="YYYY-MM-DD")})
+            st.caption("bp · 당일 = 전날 종가 → 결정일 종가 · +1주 = 전날 → 5영업일 뒤 · 회의 전 2주 = t−10 → t−1")
+            st.markdown("**결정별 평균 (위 16회)**")
+            st.dataframe(avg.style.format("{:+.1f}", na_rep="-"), width="stretch")
+
+
+tabs = st.tabs(["🧩 곡선 분해", "↕️ 곡선 움직임", "🏛️ FOMC 전후", "🌍 글로벌 금리", "🏦 국채 입찰", "💧 연준 유동성", "🇰🇷 한국 국채"])
 
 # ── 1. 곡선 분해 ─────────────────────────────────────
 with tabs[0]:
@@ -662,11 +753,15 @@ with tabs[1]:
                    "스티프닝 = 장단기 금리차 확대, 플래트닝 = 축소",
                    help="\n\n".join(f"**{k}**: {v}" for k, v in b.REGIMES.items()))
 
-# ── 3. 국채 입찰 ─────────────────────────────────────
+# ── 3. FOMC 전후 이벤트 스터디 ────────────────────────
 with tabs[2]:
-    _global_rates()
+    _fomc_event()
 
 with tabs[3]:
+    _global_rates()
+
+# ── 4. 국채 입찰 ─────────────────────────────────────
+with tabs[4]:
     with st.spinner("입찰 결과 불러오는 중..."):
         auc = b.auctions()
     upcoming = auc[auc["평가"] == "예정"].sort_values("입찰일")
@@ -718,7 +813,7 @@ with tabs[3]:
                               f"{term} 낙찰 비중", unit="%", decimals=1))
 
 # ── 4. 연준 유동성 ───────────────────────────────────
-with tabs[4]:
+with tabs[5]:
     liq = b.fed_liquidity()
     last, prev = liq.iloc[-1], liq.iloc[-2]
     cols = st.columns(5)
@@ -744,7 +839,7 @@ with tabs[4]:
     st.caption("순유동성은 시장에서 널리 쓰는 근사 지표입니다. 위험자산과의 동행은 기간에 따라 달라 인과관계로 해석하면 안 됩니다.")
 
 # ── 5. 한국 국채 (KRX 국채전문유통시장) ─────────────────
-with tabs[5]:
+with tabs[6]:
     import config as _cfg
 
     if not _cfg.KRX_API_KEY:

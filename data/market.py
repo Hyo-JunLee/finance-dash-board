@@ -220,12 +220,32 @@ def card_context(s: pd.Series, kind: str, chg: float) -> dict:
     return {"range": (lo, hi, pos), "z": z, "periods": periods}
 
 
+KR_SESSION = ("kospi", "kosdaq", "kospi200")          # 평일 09:00~15:30 KST
+CME_FUTURES = {"ES=F", "NQ=F", "CL=F", "GC=F", "DX-Y.NYB"}  # 일~금 18:00~17:00 ET (매일 17~18시 휴장)
+
+
+def session_open(key: str, symbol: str, now: pd.Timestamp | None = None) -> bool:
+    """지금 그 시장의 거래 시간인가 (KST naive now). '최근 30분 안 체결'만 보면 마감 직후 30분간 장중으로 보이므로
+    정규 거래 시간이 있는 시장은 시간도 함께 본다. 휴장일(공휴일)은 마지막 체결 시각이 오래돼 걸러진다."""
+    now = now if now is not None else pd.Timestamp.now()
+    if key in KR_SESSION:
+        hm = now.hour * 60 + now.minute
+        return now.weekday() < 5 and 9 * 60 <= hm < 15 * 60 + 30
+    if symbol in CME_FUTURES:
+        ny = now.tz_localize("Asia/Seoul").tz_convert("America/New_York")
+        wd, h = ny.weekday(), ny.hour
+        if wd == 5 or (wd == 6 and h < 18) or (wd == 4 and h >= 17):  # 금 17시 ~ 일 18시 주말 휴장
+            return False
+        return h != 17                                                   # 매일 17~18시 휴장
+    return True
+
+
 def _asof(key: str, symbol: str, ts: pd.Timestamp) -> tuple[pd.Timestamp, str]:
     """카드 기준 시각(KST)과 종류. 일봉(자정 인덱스)이면 공식 마감 시각을 붙인다."""
     has_time = (ts.hour, ts.minute, ts.second) != (0, 0, 0)
     if has_time:
         fresh = pd.Timestamp.now() - ts <= LIVE_MAX_AGE
-        return ts, "live" if fresh else "last"
+        return ts, "live" if fresh and session_open(key, symbol) else "last"
     if key in CLOSE_TIMES:
         hhmm, tz = CLOSE_TIMES[key]
         close = pd.Timestamp(f"{ts.date()} {hhmm}").tz_localize(tz).tz_convert("Asia/Seoul").tz_localize(None)

@@ -149,6 +149,33 @@ def _load_intraday(label: str) -> dict:
 intraday = _load_intraday(period) if period in ("1일", "1주") else {}
 
 
+def _today_brief() -> None:
+    """🧭 오늘 무엇이 바뀌었나 (규칙 기반, data/today_brief.py)."""
+    from data import fed_comms
+    from data.bond_view_schedule import KST
+    from data.macro_regime import fomc_meetings
+    from data.release_insight import load as load_insights
+    from data.today_brief import build
+    now = datetime.now(KST).replace(tzinfo=None)
+    try:
+        cal = get_week_calendar()
+    except Exception:
+        cal = None
+    try:
+        fomc_days = fomc_meetings()
+    except Exception:
+        fomc_days = []
+    lines = build(now, snaps, Z_ALERT, load_insights(), fed_comms.load_speeches(), fed_comms._load(fed_comms.DIFF_STORE, {}),
+                  load_summary(config.BOND_VIEW_FILE), cal, fomc_days)
+    if not lines:
+        return
+    with st.container(border=True):
+        st.markdown("**🧭 오늘 무엇이 바뀌었나**  \n" + "  \n".join(_esc(x) for x in lines))
+        st.caption("규칙으로 모은 요약 (AI 아님) · 시세는 평소 하루 변동 대비 배수 · 새 소식은 지난 24시간 · 일정은 앞으로 24시간(KST)")
+
+
+_today_brief()
+
 st.html(CONTEXT_CSS)
 alert_css = []
 for group, keys in CARD_ROWS:
@@ -161,12 +188,12 @@ for group, keys in CARD_ROWS:
                 continue
             st.metric(
                 # 기준 시각은 제목 줄에 (변화량 줄에 두면 좁은 화면에서 '11/…'처럼 잘림)
-                f"{snap['label']} · {fmt_asof(snap)}",
+                f"{'🟢 ' if snap.get('asof_kind') == 'live' else ''}{snap['label']} · {fmt_asof(snap)}",
                 _fmt_value(snap, key),
                 _fmt_delta(snap),
                 delta_color="gray" if _is_flat(snap) else _color(snap["chg"]),
                 delta_arrow="off" if _is_flat(snap) else "auto",
-                help="1년 범위 막대: 최근 1년 최저\\~최고 중 현재 위치 · 기간 변화는 금리면 bp, 나머지는 % · "
+                help="🟢 = 장중(최근 30분 안 체결) · 1년 범위 막대: 최근 1년 최저\\~최고 중 현재 위치 · 기간 변화는 금리면 bp, 나머지는 % · "
                      "미니 차트 색은 선택한 차트 기간 동안의 방향",
             )
             st.html(context_html(snap))

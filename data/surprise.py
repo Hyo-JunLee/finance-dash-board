@@ -118,3 +118,66 @@ def get_surprises(weeks: int = 12) -> pd.DataFrame:
     df = pd.DataFrame(rows)
     df["서프라이즈"] = [_label(d, u, k) for d, u, k in zip(df["_diff"], df["_unit"], df["_dec"])]
     return df.sort_values("발표(KST)", ascending=False).reset_index(drop=True)
+
+
+# ── 씨티식 서프라이즈 지수 ─────────────────────────────
+# 값이 예상보다 높을수록 경기에 나쁜 지표 → 부호를 뒤집어 '경기에 좋은 서프라이즈 = +'로 맞춘다
+WEAKER_IF_HIGHER = ("실업률", "신규 실업수당 청구")
+HALF_LIFE_DAYS = 30   # 지수 가중치 반감기 (씨티 지수처럼 최근 발표에 더 큰 무게)
+WINDOW_DAYS = 90      # 3개월 창
+Z_CLIP = 3.0          # 한 번의 극단적 서프라이즈가 지수를 지배하지 않게
+
+
+def standardized(sup: pd.DataFrame) -> pd.DataFrame:
+    """발표마다 z = 부호 × (실제 − 예상) / 그 지표 서프라이즈의 표준편차. 지표마다 단위가 달라 크기를 맞춘다.
+    표본이 4개 미만인 지표는 뺀다. 열 추가: z, 그룹(성장/물가)."""
+    if sup.empty:
+        return sup.assign(z=[], 그룹=[])
+    d = sup.copy()
+    sd = d.groupby("지표")["_diff"].transform(lambda s: s.std(ddof=0) if len(s) >= 4 else float("nan"))
+    sign = d["지표"].map(lambda n: -1 if any(n.startswith(w) for w in WEAKER_IF_HIGHER) else 1)
+    d["z"] = (sign * d["_diff"] / sd.where(sd > 0)).clip(-Z_CLIP, Z_CLIP)
+    d["그룹"] = d["분야"].map(lambda f: "물가" if f == "물가" else "성장")
+    return d.dropna(subset=["z"])
+
+
+def citi_index(z: pd.DataFrame, days: pd.DatetimeIndex | None = None) -> pd.DataFrame:
+    """일별 지수 = 최근 90일 발표 z의 지수가중 평균 × 100 (반감기 30일). 열: 성장, 물가.
+    +면 최근 발표가 예상보다 (성장: 경기에 좋게 / 물가: 높게) 나오고 있다는 뜻."""
+    if z.empty:
+        return pd.DataFrame()
+    t = z["발표(KST)"].dt.tz_localize(None) if z["발표(KST)"].dt.tz is not None else z["발표(KST)"]
+    z = z.assign(day=t.dt.normalize())
+    if days is None:
+        days = pd.date_range(z["day"].min() + pd.Timedelta(days=WINDOW_DAYS // 3), z["day"].max())
+    out = {}
+    for g, part in z.groupby("그룹"):
+        vals = []
+        for d in days:
+            win = part[(part["day"] <= d) & (part["day"] > d - pd.Timedelta(days=WINDOW_DAYS))]
+            if win.empty:
+                vals.append(float("nan"))
+                continue
+            w = 0.5 ** ((d - win["day"]).dt.days / HALF_LIFE_DAYS)
+            vals.append(float((w * win["z"]).sum() / w.sum() * 100))
+        out[g] = vals
+    return pd.DataFrame(out, index=days)
+
+
+def contributions(z: pd.DataFrame, asof: pd.Timestamp, group: str, top: int = 6) -> pd.DataFrame:
+    """asof 기준 지수에 많이 기여한 발표 (가중 z 기여 순)."""
+    t = z["발표(KST)"].dt.tz_localize(None) if z["발표(KST)"].dt.tz is not None else z["발표(KST)"]
+    d = z.assign(day=t.dt.normalize())
+    d = d[(d["그룹"] == group) & (d["day"] <= asof) & (d["day"] > asof - pd.Timedelta(days=WINDOW_DAYS))]
+    if d.empty:
+        return d
+    w = 0.5 ** ((asof - d["day"]).dt.days / HALF_LIFE_DAYS)
+    d = d.assign(기여=w * d["z"] / w.sum() * 100)
+    return d.reindex(d["기여"].abs().sort_values(ascending=False).index).head(top)
+
+
+@st.cache_data(ttl=config.TTL_MACRO, show_spinner=False)
+def citi_series(weeks: int = 110) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(표준화된 발표 목록, 일별 성장·물가 지수) — 화면용 캐시."""
+    z = standardized(get_surprises(weeks))
+    return z, citi_index(z)
