@@ -35,7 +35,18 @@ def parse_value(text: str | None) -> float | None:
 
 
 def fetch_day(release_day: date) -> list[dict]:
-    """미 동부 release_day에 발표된 미국 지표 목록. 지난 날짜는 디스크에 영구 저장."""
+    """미 동부 release_day에 발표된 미국 지표 목록. BLS 지표(CPI·PPI·고용·JOLTS)는 Nasdaq이 비워 둔
+    실제치를 BLS 공식 값으로 채운다 (data/bls.py — Nasdaq 게시가 20분 넘게 늦는 경우가 있음)."""
+    rows = _fetch_day_nasdaq(release_day)
+    try:
+        from data import bls
+        return bls.fill_nasdaq_rows(release_day, rows, datetime.now(ZoneInfo("America/New_York")))
+    except Exception:
+        return rows
+
+
+def _fetch_day_nasdaq(release_day: date) -> list[dict]:
+    """미 동부 release_day에 발표된 미국 지표 목록 (Nasdaq 원본). 지난 날짜는 디스크에 영구 저장."""
     path = DISK_DIR / f"{release_day.isoformat()}.json"
     us_today = datetime.now(ZoneInfo("America/New_York")).date()
     settled = release_day < us_today - timedelta(days=1)  # 실제치까지 확정된 날짜 (미 동부 기준)

@@ -5,7 +5,7 @@ import streamlit as st
 
 import config
 from data.consensus import parse_value
-from data.econ_calendar import (ff_fetched_at, get_recent_indicators, get_week_actuals, get_week_calendar,
+from data.econ_calendar import (actuals_bucket, ff_fetched_at, get_recent_indicators, get_week_actuals, get_week_calendar,
                                  refresh_bucket)
 from data.hyperliquid import is_weekend
 from data.intraday import session_bounds
@@ -225,16 +225,8 @@ def _cards() -> None:
 _cards()
 st.divider()
 
-# ── 미국 경제지표 ────────────────────────────────────
-cal_col, recent_col = st.columns([5, 6], gap="large")
-
-with cal_col:
-    st.subheader("🗓️ 이번 주 미국 경제지표 일정")
-    impacts = st.pills(
-        "중요도", ["High", "Medium", "Low"], default=["High", "Medium"],
-        selection_mode="multi", format_func={"High": "🔴 높음", "Medium": "🟠 중간", "Low": "🟡 낮음"}.get,
-        label_visibility="collapsed",
-    )
+@st.fragment(run_every="60s")  # 발표 직후 실제치가 새로고침 없이 들어오게
+def _week_calendar(impacts: list[str]) -> None:
     try:
         cal = get_week_calendar()
     except Exception as e:
@@ -247,7 +239,7 @@ with cal_col:
         view = cal[cal["_impact"].isin(impacts + ["Holiday"])].copy()
         view.insert(0, "", view["일시(KST)"].map(lambda t: "✅" if t <= now else ""))
         try:
-            actuals = get_week_actuals()
+            actuals = get_week_actuals(actuals_bucket())
         except Exception:
             actuals = {}
         view.insert(view.columns.get_loc("예상"), "실제", view["_key"].map(actuals))
@@ -276,16 +268,29 @@ with cal_col:
                 "일시(KST)": st.column_config.DatetimeColumn(format="MM/DD(ddd) HH:mm", width=108),
                 "지표": st.column_config.TextColumn(width=210),
                 "중요도": st.column_config.TextColumn("", width=30, help="🔴 높음 · 🟠 중간 · 🟡 낮음 · ⚪ 휴일"),
-                "실제": st.column_config.TextColumn(width=58, help="발표 결과 (Nasdaq 캘린더). 예상보다 높으면 빨강, 낮으면 파랑"),
+                "실제": st.column_config.TextColumn(width=58, help="발표 결과 (BLS 지표는 BLS 직접, 그 외 Nasdaq 캘린더). 예상보다 높으면 빨강, 낮으면 파랑"),
                 "예상": st.column_config.TextColumn(width=52),
                 "이전": st.column_config.TextColumn(width=52),
             },
         )
         fetched = ff_fetched_at()
         st.caption(
-            f"일정·예상·이전: ForexFactory (수신 {fetched:%m/%d %H:%M}) · 실제: Nasdaq 캘린더 (발표 후 5분 내 반영)"
+            f"일정·예상·이전: ForexFactory (수신 {fetched:%m/%d %H:%M}) · 실제: CPI·PPI·고용·JOLTS는 BLS 직접(발표 1\\~2분 후), 그 외는 Nasdaq 캘린더 · 1분 자동 갱신"
             if fetched else "출처: ForexFactory"
         )
+
+
+# ── 미국 경제지표 ────────────────────────────────────
+cal_col, recent_col = st.columns([5, 6], gap="large")
+
+with cal_col:
+    st.subheader("🗓️ 이번 주 미국 경제지표 일정")
+    impacts = st.pills(
+        "중요도", ["High", "Medium", "Low"], default=["High", "Medium"],
+        selection_mode="multi", format_func={"High": "🔴 높음", "Medium": "🟠 중간", "Low": "🟡 낮음"}.get,
+        label_visibility="collapsed",
+    )
+    _week_calendar(impacts)
     # 국내 주요 일정 (금통위·수출입동향)
     from data.kr_calendar import bok_meetings, upcoming as kr_upcoming
     _today = datetime.now().date()
