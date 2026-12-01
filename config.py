@@ -23,6 +23,7 @@ def _setting(name: str, default: str = "") -> str:
 
 
 FRED_API_KEY = _setting("FRED_API_KEY")
+BEA_API_KEY = _setting("BEA_API_KEY")  # PCE 물가·GDP를 BEA에서 직접 (data/bea.py, 없으면 Nasdaq)
 BLS_API_KEY = _setting("BLS_API_KEY")  # 선택: 있으면 BLS API v2(하루 500회), 없으면 v1(하루 25회)
 KRX_API_KEY = _setting("KRX_API_KEY")
 # 휴대폰 알림 (텔레그램 봇, 선택): 이례적 변동 알림 alerts.py

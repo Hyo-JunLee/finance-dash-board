@@ -165,16 +165,18 @@ def actuals_bucket(now: pd.Timestamp | None = None) -> int:
 @st.cache_data(ttl=300, show_spinner=False, max_entries=5)
 def get_week_actuals(bucket: int = 0) -> dict[str, str]:
     """이번 주 일정 중 발표가 끝난 것의 실제치 {title|date: '54.9'}.
-    BLS 발표 지표(CPI·PPI·고용·JOLTS)는 BLS API에서 직접(더 빠름), 나머지와 BLS 실패분은 Nasdaq 캘린더에서 매칭.
+    BLS 발표 지표(CPI·PPI·고용·JOLTS)·BEA 지표(PCE·GDP)는 원 발표처 API에서 직접(더 빠름), 나머지와 BLS 실패분은 Nasdaq 캘린더에서 매칭.
     bucket: actuals_bucket() — 발표 시간대에 캐시를 1분으로 줄이는 용도."""
-    from data import bls
+    from data import bea, bls
     now = pd.Timestamp.now(tz="America/New_York")
     events = [(e, pd.Timestamp(e["date"]).tz_convert("America/New_York")) for e in _load_ff_events()
               if e.get("country") == "USD"]
-    try:
-        direct = bls.actuals([(e["title"], t.to_pydatetime()) for e, t in events], now.to_pydatetime())
-    except Exception:
-        direct = {}
+    direct = {}
+    for src in (bls, bea):
+        try:
+            direct.update(src.actuals([(e["title"], t.to_pydatetime()) for e, t in events], now.to_pydatetime()))
+        except Exception:
+            pass
     out = {}
     for e, t in events:
         if t > now:
