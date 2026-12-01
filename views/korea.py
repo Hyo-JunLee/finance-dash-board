@@ -63,44 +63,51 @@ i1, i2 = st.columns([3, 2], vertical_alignment="bottom")
 i1.subheader("📈 주요 지수")
 idx_period = i2.segmented_control("차트 기간", list(INDEX_CHART_DAYS), default="1일", key="kr_idx_period") or "1일"
 st.html(CONTEXT_CSS)
-c = st.columns(4)
-for col, key in zip(c[:3], ["kospi", "kosdaq", "kospi200"]):
-    snap = get_snapshot(key)
-    with col:
-        if snap is None:
-            st.metric(SUMMARY_ITEMS[key][0], "N/A", help="데이터 수집 실패", border=True)
-            continue
-        live = snap["asof_kind"] == "live"
-        spark = None
-        if idx_period in ("1일", "1주"):
-            try:
-                spark = kr_intraday(KR_INTRADAY_CODE[key], idx_period)
-            except Exception:
-                spark = pd.Series(dtype=float)
-        index_card(f"kr_{key}", f"{'🟢 ' if live else ''}{snap['label']} · {fmt_asof(snap)}", snap,
-                   INDEX_CHART_DAYS[idx_period], spark=spark,
-                   session=session_bounds(spark, "kr") if idx_period == "1일" else None)
-br = None
-if use_live:
-    try:
-        br = naver_live.breadth()
-    except Exception:
-        pass
-if br:
-    value = pd.Series(br["거래대금"]) / 1e12
-    up, down, flat = br["상승"], br["하락"], br["보합"]
-    when = "실시간" if nv_open else f"{nv_time:%m/%d}"
-else:
-    value = stocks.groupby("시장")["거래대금"].sum() / 1e12
-    up, down = int((stocks["등락률"] > 0).sum()), int((stocks["등락률"] < 0).sum())
-    flat, when = len(stocks) - up - down, f"{day:%m/%d}"
-c[3].metric("거래대금", f"{value.sum():,.1f}조원", f"코스피 {value.get('KOSPI', 0):.1f} · 코스닥 {value.get('KOSDAQ', 0):.1f}",
-            delta_color="off", delta_arrow="off", delta_description=when, border=True)
-c[3].metric("상승 종목 비율", f"{up / (up + down + flat) * 100:.0f}%", f"↑{up:,} ↓{down:,}",
-            delta_color="off", delta_arrow="off", delta_description=when, border=True,
-            help=f"KOSPI·KOSDAQ 전 종목 중 상승 종목 비율 (상승 {up:,} · 하락 {down:,} · 보합 {flat:,}). "
-                 "지수와 달리 대형주 영향이 없는 시장 폭(breadth) 지표")
 
+
+@st.fragment(run_every="60s")  # 지수 카드·그래프만 1분마다 다시 그림 (숫자는 1분, 분봉은 2분 캐시)
+def _index_cards() -> None:
+    c = st.columns(4)
+    for col, key in zip(c[:3], ["kospi", "kosdaq", "kospi200"]):
+        snap = get_snapshot(key)
+        with col:
+            if snap is None:
+                st.metric(SUMMARY_ITEMS[key][0], "N/A", help="데이터 수집 실패", border=True)
+                continue
+            live = snap["asof_kind"] == "live"
+            spark = None
+            if idx_period in ("1일", "1주"):
+                try:
+                    spark = kr_intraday(KR_INTRADAY_CODE[key], idx_period)
+                except Exception:
+                    spark = pd.Series(dtype=float)
+            index_card(f"kr_{key}", f"{'🟢 ' if live else ''}{snap['label']} · {fmt_asof(snap)}", snap,
+                       INDEX_CHART_DAYS[idx_period], spark=spark,
+                       session=session_bounds(spark, "kr") if idx_period == "1일" else None)
+    br = None
+    if use_live:
+        try:
+            br = naver_live.breadth()
+        except Exception:
+            pass
+    if br:
+        value = pd.Series(br["거래대금"]) / 1e12
+        up, down, flat = br["상승"], br["하락"], br["보합"]
+        when = "실시간" if nv_open else f"{nv_time:%m/%d}"
+    else:
+        value = stocks.groupby("시장")["거래대금"].sum() / 1e12
+        up, down = int((stocks["등락률"] > 0).sum()), int((stocks["등락률"] < 0).sum())
+        flat, when = len(stocks) - up - down, f"{day:%m/%d}"
+    c[3].metric("거래대금", f"{value.sum():,.1f}조원", f"코스피 {value.get('KOSPI', 0):.1f} · 코스닥 {value.get('KOSDAQ', 0):.1f}",
+                delta_color="off", delta_arrow="off", delta_description=when, border=True)
+    c[3].metric("상승 종목 비율", f"{up / (up + down + flat) * 100:.0f}%", f"↑{up:,} ↓{down:,}",
+                delta_color="off", delta_arrow="off", delta_description=when, border=True,
+                help=f"KOSPI·KOSDAQ 전 종목 중 상승 종목 비율 (상승 {up:,} · 하락 {down:,} · 보합 {flat:,}). "
+                     "지수와 달리 대형주 영향이 없는 시장 폭(breadth) 지표")
+
+
+
+_index_cards()
 # ── 투자자별 매매동향 (네이버, 순매수 억원) ────────────────────
 st.subheader("💰 투자자별 매매동향")
 

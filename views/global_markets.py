@@ -3,7 +3,9 @@ from datetime import datetime
 import pandas as pd
 import streamlit as st
 
+import config
 from data import global_markets as gm
+from data.telegram import load_summary
 from data.earnings import KST_HINT, upcoming
 from data.hyperliquid import is_weekend
 from data.intraday import session_bounds, us_intraday
@@ -42,60 +44,139 @@ with st.spinner("시세 불러오는 중..."):
 
 # ── 주요 지수 카드 (오늘의 시황 카드와 같은 모양) ──────────────
 INDEX_CHART_DAYS = {"1일": 1, "1주": 7, "1개월": 30, "3개월": 90, "6개월": 180, "1년": 365}  # 1일·1주는 장중 분봉
-live_closes, status = gm.apply_market_status(idx_closes)
 i1, i2 = st.columns([3, 2], vertical_alignment="bottom")
 i1.subheader("📈 주요 지수")
 idx_period = i2.segmented_control("차트 기간", list(INDEX_CHART_DAYS), default="1일", key="idx_card_period") or "1일"
 st.html(CONTEXT_CSS)
-_intra = {}
-if idx_period in ("1일", "1주"):  # 지수 4개 + 선물 2개 장중 분봉을 한 번에
+
+
+@st.fragment(run_every="60s")  # 지수 카드·그래프만 1분마다 다시 그림 (숫자는 1분, 분봉은 2분 캐시)
+def _index_cards() -> None:
+    live_closes, status = gm.apply_market_status(gm.get_closes(tuple(gm.INDICES)))
+    _intra = {}
+    if idx_period in ("1일", "1주"):  # 지수 4개 + 선물 2개 장중 분봉을 한 번에
+        try:
+            _intra = us_intraday(tuple(gm.INDICES) + ("ES=F", "NQ=F"), idx_period)
+        except Exception:
+            _intra = {}
+
+    def _intraday(ticker: str):
+        """차트 기간이 1일·1주면 장중 시계열 (못 받으면 빈 Series → '장중 데이터 없음'), 아니면 None(일봉)."""
+        if idx_period not in ("1일", "1주"):
+            return None
+        return _intra.get(ticker, pd.Series(dtype=float))
+
+    def _session(ticker: str, market: str):
+        """차트 기간 1일이면 그 세션의 장 시작·마감 (한국 시각) → 가로축 고정."""
+        return session_bounds(_intra.get(ticker), market) if idx_period == "1일" else None
+
+
+    for col, t in zip(st.columns(len(gm.INDICES)), gm.INDICES):
+        s = live_closes[t].dropna() if t in live_closes else pd.Series(dtype=float)
+        name = gm.INDICES[t][0]
+        with col:
+            if len(s) < 2 or t not in status.index:
+                st.metric(name, "N/A", help="데이터 수집 실패", border=True)
+                continue
+            last, prev = float(s.iloc[-1]), float(s.iloc[-2])
+            live = status.loc[t, "상태"].startswith("🟢")
+            snap = {"kind": "index", "last": last, "chg": last - prev, "pct": (last / prev - 1) * 100, "series": s,
+                    "asof": status.loc[t, "기준 시각"], "asof_kind": "live" if live else "close", "key": t,
+                    **card_context(s, "index", last - prev)}
+            index_card(f"idx_{t.strip('^')}", f"{'🟢 ' if live else ''}{name} · {fmt_asof(snap)}", snap,
+                       INDEX_CHART_DAYS[idx_period], spark=_intraday(t), session=_session(t, "us"))
+    st.markdown("**미국 지수 선물** · 거의 24시간 거래 (한국 낮 시간에 보는 오늘 밤 미국장 분위기)")
+    for col, key in zip(st.columns(len(gm.INDICES)), ("es", "nq")):
+        snap = get_snapshot(key)
+        with col:
+            if snap is None:
+                st.metric(SUMMARY_ITEMS[key][0], "N/A", help="데이터 수집 실패", border=True)
+                continue
+            live = snap["asof_kind"] == "live"
+            index_card(f"fut_{key}", f"{'🟢 ' if live else ''}{snap['label']} · {fmt_asof(snap)}", snap,
+                       INDEX_CHART_DAYS[idx_period], spark=_intraday(SUMMARY_ITEMS[key][2]),
+                       session=_session(SUMMARY_ITEMS[key][2], "fut"))
+    st.caption("기준 시각은 한국 시간 · 🟢 장중은 최신 체결 시각(Yahoo, 최대 15분 지연), '종가'는 뉴욕 정규장 마감 · "
+               "선물 '마지막 체결'은 거래가 멈춘 시각(주말·휴장·일일 정산 시간) · "
+               f"막대 = 1년 최저\\~최고 중 현재 위치 · ⚡ = 평소 하루 변동의 {Z_ALERT:.0f}배 이상")
+
+
+
+_index_cards()
+
+
+# ── 🏢 미국 기업 뉴스 (텔레그램 2개 채널 → AI 요약, 아침 08:30 회차, 로컬 전용) ──────────
+def _md(text: str) -> str:
+    return text.replace("$", "\\$").replace("~", "\\~")
+
+
+def _pct_md(v) -> str:
+    if v is None or pd.isna(v):
+        return ""
+    return f":{'red' if v > 0 else 'blue' if v < 0 else 'gray'}[{v:+.1f}%]"
+
+
+def _ticker_moves(tickers: list[str]) -> dict[str, str]:
+    """티커 → '전일 +0.8% · 프리 −1.0%'. 시세표에 있으면 그대로, 없으면 일봉으로 전일 등락만."""
+    out = {}
     try:
-        _intra = us_intraday(tuple(gm.INDICES) + ("ES=F", "NQ=F"), idx_period)
+        q = gm.quote_table().set_index("티커")
     except Exception:
-        _intra = {}
+        q = pd.DataFrame()
+    extra = tuple(t for t in tickers if t not in q.index)
+    closes = pd.DataFrame()
+    if extra:
+        try:
+            closes = gm.get_closes(extra, "5d")
+        except Exception:
+            pass
+    for t in tickers:
+        if t in q.index:
+            r = q.loc[t]
+            txt = f"전일 {_pct_md(r['등락률'])}"
+            if pd.notna(r["시간외 등락률"]) and r["시간외 구분"] in ("프리마켓", "애프터마켓"):
+                txt += f" · {'프리' if r['시간외 구분'] == '프리마켓' else '애프터'} {_pct_md(r['시간외 등락률'])}"
+            out[t] = txt
+        elif t in closes and closes[t].dropna().size >= 2:
+            s = closes[t].dropna()
+            out[t] = f"전일 {_pct_md((s.iloc[-1] / s.iloc[-2] - 1) * 100)}"
+    return out
 
 
-def _intraday(ticker: str):
-    """차트 기간이 1일·1주면 장중 시계열 (못 받으면 빈 Series → '장중 데이터 없음'), 아니면 None(일봉)."""
-    if idx_period not in ("1일", "1주"):
-        return None
-    return _intra.get(ticker, pd.Series(dtype=float))
+def _company_news() -> None:
+    news = load_summary(config.COMPANY_NEWS_FILE)
+    with st.expander("🏢 미국 기업 뉴스", expanded=True):
+        if news is None:
+            st.info("아직 정리된 기업 뉴스가 없습니다. 매일 아침 08:30에 자동으로 만들어집니다.")
+            return
+        made = pd.Timestamp(news["generated_at"])
+        channels = " · ".join(f"{config.COMPANY_NEWS_CHANNELS.get(k, k)} {v}" for k, v in news.get("channels", {}).items())
+        st.caption(f"{made:%m/%d %H:%M} 기준 · 최근 {news.get('window_hours', 24)}시간 글 {news.get('post_count', 0)}개 "
+                   f"({channels}) · 하나 채널은 '글로벌 기업분석 데일리 뉴스'만")
+        if (pd.Timestamp.now() - made).total_seconds() > 26 * 3600:
+            st.warning("기업 뉴스 정리가 하루 넘게 지났습니다. 맥이 꺼져 있었거나 요약 실행이 실패했을 수 있습니다.")
+        if news.get("headline"):
+            st.markdown(f"**{_md(news['headline'])}**")
+        items = news.get("items", [])
+        moves = _ticker_moves(list(dict.fromkeys(t for x in items for t in x.get("tickers", []))))
+        cols = st.columns(2, gap="large")
+        for i, x in enumerate(items):
+            with cols[i % 2], st.container(border=True):
+                st.markdown(f"**{_md(x['title'])}**  \n:gray[{x['theme']}]")
+                if x.get("tickers"):
+                    st.markdown("  \n".join(f"`{t}` {moves.get(t, '')}" for t in x["tickers"]))
+                st.markdown(_md(x["summary"]))
+                if x.get("why"):
+                    st.caption("→ " + _md(x["why"]))
+                st.caption(" · ".join(f"[{config.COMPANY_NEWS_CHANNELS.get(s['channel'], s['channel'])} "
+                                      f"{pd.Timestamp(s['time']):%m/%d %H:%M}]({s['link']})"
+                                      for s in x.get("sources", [])))
+        st.caption("AI(Claude)가 증권사 텔레그램 채널 글을 정리한 것으로 원문과 다를 수 있음 · 티커 옆 등락은 시세표 기준"
+                   "(전일 = 전 거래일 정규장, 프리/애프터 = 시간외) · 투자 권유 아님")
 
 
-def _session(ticker: str, market: str):
-    """차트 기간 1일이면 그 세션의 장 시작·마감 (한국 시각) → 가로축 고정."""
-    return session_bounds(_intra.get(ticker), market) if idx_period == "1일" else None
-
-
-for col, t in zip(st.columns(len(gm.INDICES)), gm.INDICES):
-    s = live_closes[t].dropna() if t in live_closes else pd.Series(dtype=float)
-    name = gm.INDICES[t][0]
-    with col:
-        if len(s) < 2 or t not in status.index:
-            st.metric(name, "N/A", help="데이터 수집 실패", border=True)
-            continue
-        last, prev = float(s.iloc[-1]), float(s.iloc[-2])
-        live = status.loc[t, "상태"].startswith("🟢")
-        snap = {"kind": "index", "last": last, "chg": last - prev, "pct": (last / prev - 1) * 100, "series": s,
-                "asof": status.loc[t, "기준 시각"], "asof_kind": "live" if live else "close", "key": t,
-                **card_context(s, "index", last - prev)}
-        index_card(f"idx_{t.strip('^')}", f"{'🟢 ' if live else ''}{name} · {fmt_asof(snap)}", snap,
-                   INDEX_CHART_DAYS[idx_period], spark=_intraday(t), session=_session(t, "us"))
-st.markdown("**미국 지수 선물** · 거의 24시간 거래 (한국 낮 시간에 보는 오늘 밤 미국장 분위기)")
-for col, key in zip(st.columns(len(gm.INDICES)), ("es", "nq")):
-    snap = get_snapshot(key)
-    with col:
-        if snap is None:
-            st.metric(SUMMARY_ITEMS[key][0], "N/A", help="데이터 수집 실패", border=True)
-            continue
-        live = snap["asof_kind"] == "live"
-        index_card(f"fut_{key}", f"{'🟢 ' if live else ''}{snap['label']} · {fmt_asof(snap)}", snap,
-                   INDEX_CHART_DAYS[idx_period], spark=_intraday(SUMMARY_ITEMS[key][2]),
-                   session=_session(SUMMARY_ITEMS[key][2], "fut"))
-st.caption("기준 시각은 한국 시간 · 🟢 장중은 최신 체결 시각(Yahoo, 최대 15분 지연), '종가'는 뉴욕 정규장 마감 · "
-           "선물 '마지막 체결'은 거래가 멈춘 시각(주말·휴장·일일 정산 시간) · "
-           f"막대 = 1년 최저\\~최고 중 현재 위치 · ⚡ = 평소 하루 변동의 {Z_ALERT:.0f}배 이상")
-
+if not config.PUBLIC_MODE:
+    _company_news()
 # ── S&P 500 히트맵 ───────────────────────────────────
 h1, h2 = st.columns([3, 2], vertical_alignment="bottom")
 h1.subheader("🗺️ S&P 500 대형주 히트맵")
@@ -121,7 +202,7 @@ if len(breadth) > 6:
                    delta_color="red" if d > 0 else "blue" if d < 0 else "gray", delta_arrow="auto" if d else "off",
                    help=f"대형주 중 종가가 {name.split('일')[0]}일 이동평균보다 높은 종목 비율 · 기준일 {breadth.index[-1]:%m/%d}")
     with b3:
-        spx = live_closes["^GSPC"].dropna() if "^GSPC" in live_closes else pd.Series(dtype=float)
+        spx = idx_closes["^GSPC"].dropna() if "^GSPC" in idx_closes else pd.Series(dtype=float)
         idx_y = spx[spx.index >= breadth.index[-1] - pd.Timedelta(days=365)]
         msg = ""
         if len(idx_y) > 20:

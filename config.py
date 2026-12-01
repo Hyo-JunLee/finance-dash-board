@@ -80,9 +80,16 @@ BUYSIDE_CHANNELS = {
     "MacroAllocation": "Macro Trader",
     "The_MariTimes": "Polaristimes",
 }
+# 미국 기업 뉴스 요약 대상 (아침 회차에만) — 하나 채널은 '[하나 글로벌 기업분석 데일리 뉴스]' 글만 쓴다
+# (같은 채널의 중국기업분석 Spot News·해외주식분석 리포트 링크는 제외)
+COMPANY_NEWS_CHANNELS = {
+    "Samsung_Global_AI_SW": "삼성 글로벌 AI/SW",
+    "hanaglobalbottomup": "하나 글로벌 기업분석",
+}
 TTL_TELEGRAM = 60 * 10
 # 화면용 최신 AI 요약 (summarize.py가 하루 2회 08:30·16:00 갱신)
 SUMMARY_FILE = CACHE_DIR / "telegram_summary.json"
 NEWS_SUMMARY_FILE = CACHE_DIR / "news_summary.json"
 BUYSIDE_SUMMARY_FILE = CACHE_DIR / "buyside_summary.json"
+COMPANY_NEWS_FILE = CACHE_DIR / "company_news.json"  # 미국 기업 뉴스 요약, 아침 08:30 회차에서만 갱신
 BOND_VIEW_FILE = CACHE_DIR / "bond_view.json"      # 10년물 AI 판단, 아침 08:30 실행에서만 갱신

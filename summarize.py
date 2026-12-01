@@ -1,9 +1,10 @@
-"""AI 요약 (Claude Code 헤드리스 실행) — 하루 2회 08:30·16:00, scripts/install_summarizer.sh
+"""AI 요약 (Claude Code 헤드리스 실행) — 하루 2회 08:30·16:00 (기업 뉴스는 08:30만), scripts/install_summarizer.sh
 
 1) 텔레그램 리서치 6개 채널 최근 24시간 글 → 채권·매크로 논점 3~5개
 2) 뉴스 헤드라인 최근 12시간 → 국내·해외 이슈 각 4~5개 (기사 수로 화제성 표시)
 3) 바이사이드 관점 5개 채널 최근 24시간 글 → '무엇이 일어났나'가 아니라 논지·시장 반영과의 차이·확인/반증 신호
 4) 10년물 판단 (매일 아님: 주간 정기·이벤트 때 alerts.py → data/bond_view_schedule.py, 수동은 --insight) → 규칙 기반 분해를 근거로 받아 맥락까지 보고 쉬운 말로 판단 + 규칙과 일치 여부 기록
+5) 미국 기업 뉴스 (아침 08:30 회차만) 삼성 글로벌 AI/SW + 하나 글로벌 기업분석 데일리 뉴스 → 기업·테마별 5~10개, 미국 티커
 
 - API 키 대신 이 맥에 로그인된 Claude Code(`claude -p`)를 써서 별도 결제 없이 구독 사용 한도에서 처리
 - 도구는 모두 끄고(--tools ""), MCP도 불러오지 않으며(--strict-mcp-config), 정해진 JSON 형식으로만 받는다
@@ -304,6 +305,111 @@ def summarize_buyside() -> None:
     log.info(f"[바이사이드] 관점 {len(views)}개 · {meta.get('duration_ms', 0) / 1000:.0f}초")
 
 
+# ── 5) 미국 기업 뉴스 (아침 회차에만) ─────────────────────
+CN_WINDOW_HOURS = 24
+CN_MAX_POST_CHARS = 5000  # 하나 데일리 뉴스는 한 글에 10여 개 기업이 들어 있어 2~3천 자
+HANA_DAILY = "하나 글로벌 기업분석 데일리 뉴스"
+TICKER_RE = re.compile(r"^[A-Z]{1,5}(?:[.-][A-Z])?$")
+CN_SYSTEM = """너는 미국 주식 데스크의 뉴스 에디터다. 증권사 텔레그램 채널의 최근 24시간 기업 뉴스를 읽고,
+미국 증시를 보는 투자자가 아침에 훑어볼 '기업 뉴스 요약'을 한국어로 만든다.
+
+규칙
+- 같은 기업·같은 사건은 채널이 달라도 하나로 합친다. 서로 연결된 소식(예: 같은 규제의 여러 기업 영향)도 묶는다.
+- 주가·실적·업계 판도에 영향이 클 만한 순서로 5~10개. 인사말·행사 안내·리포트 홍보는 무시한다.
+- title: 기업명 + 사건을 한 구절로 (예: "엔비디아, AI 칩 수출 통제·보안 체계 강화").
+- summary: 2~3문장, 명사형 종결(~음/~함/~임/~됨). 수치·날짜는 원문 그대로. 글에 없는 사실·전망을 덧붙이지 않는다.
+- why: 투자자 입장에서 왜 중요한지 한 문장(~음/~함). 글이 근거를 주지 않으면 빈 문자열.
+- tickers: 관련된 미국 상장 종목 티커(예: NVDA, GOOGL, BRK-B). 비상장(오픈AI·앤트로픽·스페이스X 등)이나
+  미국 밖 상장 기업은 넣지 않는다. 확실하지 않으면 넣지 않는다. 최대 4개.
+- theme: AI·소프트웨어 / 반도체·하드웨어 / 플랫폼·소비 / 헬스케어 / 금융 / 에너지·산업 / 정책·규제 / 기타 중 하나.
+- source_ids: 근거 글 id(예: P3)만. 없는 id를 만들지 않는다.
+- headline: 오늘 기업 뉴스 전체를 꿰는 한 문장(~음/~함)."""
+CN_THEMES = ["AI·소프트웨어", "반도체·하드웨어", "플랫폼·소비", "헬스케어", "금융", "에너지·산업", "정책·규제", "기타"]
+CN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "headline": {"type": "string"},
+        "items": {"type": "array", "items": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"}, "summary": {"type": "string"}, "why": {"type": "string"},
+                "tickers": {"type": "array", "items": {"type": "string"}},
+                "theme": {"type": "string", "enum": CN_THEMES},
+                "source_ids": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["title", "summary", "why", "tickers", "theme", "source_ids"], "additionalProperties": False}},
+    },
+    "required": ["headline", "items"], "additionalProperties": False,
+}
+
+
+def company_news_posts(posts: list[dict]) -> list[dict]:
+    """요약에 쓸 글만: 하나 채널은 데일리 뉴스만(중국 Spot News·리포트 링크 제외), 텍스트 없는 글 제외."""
+    out = []
+    for p in posts:
+        text = p.get("text") or ""
+        if not text.strip():
+            continue
+        if p["handle"] == "hanaglobalbottomup" and HANA_DAILY not in text[:80]:
+            continue
+        out.append(p)
+    return out
+
+
+def clean_tickers(xs: list[str]) -> list[str]:
+    out = []
+    for x in xs:
+        t = x.strip().upper().replace(".", "-")
+        if TICKER_RE.match(t) and t not in out:
+            out.append(t)
+    return out[:4]
+
+
+def summarize_company_news() -> None:
+    since = pd.Timestamp.now() - pd.Timedelta(hours=CN_WINDOW_HOURS)
+    posts, errors = [], 0
+    for handle in config.COMPANY_NEWS_CHANNELS:
+        try:
+            posts += fetch_since(handle, since)
+        except Exception as e:
+            errors += 1
+            log.warning(f"{handle} 글 수집 실패: {e}")
+    if errors == len(config.COMPANY_NEWS_CHANNELS):
+        raise RuntimeError("모든 채널 수집 실패 — 직전 요약을 그대로 둡니다")
+    posts = company_news_posts(posts)
+    posts.sort(key=lambda p: p["time"])
+    for i, p in enumerate(posts, 1):
+        p["id"] = f"P{i}"
+    log.info(f"[기업 뉴스] 최근 {CN_WINDOW_HOURS}시간 글 {len(posts)}개")
+
+    meta, data = {}, {"headline": "최근 24시간 동안 새 기업 뉴스가 없음", "items": []}
+    if posts:
+        text = "\n\n---\n\n".join(f"[{p['id']}] {p['channel']} | {p['time']:%m/%d %H:%M} KST\n"
+                                     + p["text"][:CN_MAX_POST_CHARS] for p in posts)
+        data, meta = run_claude(CN_SYSTEM, CN_SCHEMA, text, "아래 텔레그램 글에서 기업 뉴스를 규칙에 따라 정리해 JSON으로만 답하라.")
+
+    by_id = {p["id"]: p for p in posts}
+    items = []
+    for v in data.get("items", []):
+        sources = [by_id[i] for i in dict.fromkeys(v.get("source_ids", [])) if i in by_id]
+        if not sources:
+            continue
+        items.append({
+            "title": v["title"].strip(), "summary": v["summary"].strip(), "why": v["why"].strip(),
+            "tickers": clean_tickers(v.get("tickers", [])), "theme": v["theme"],
+            "sources": [{"channel": s["channel"], "time": s["time"].strftime("%Y-%m-%d %H:%M"), "link": s["link"]}
+                        for s in sources],
+        })
+    payload = {
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "window_hours": CN_WINDOW_HOURS,
+        "post_count": len(posts),
+        "channels": pd.Series([p["channel"] for p in posts]).value_counts().to_dict() if posts else {},
+        "headline": data.get("headline", "").strip(), "items": items, "model": MODEL, "meta": meta,
+    }
+    save(config.COMPANY_NEWS_FILE, "company_news.jsonl", payload)
+    log.info(f"[기업 뉴스] {len(items)}개 · {meta.get('duration_ms', 0) / 1000:.0f}초")
+
+
 # ── 공용: 10년물 판단에 넣는 일정·지표 텍스트 ─────────────
 _NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
@@ -482,11 +588,15 @@ def due_slot(now: datetime) -> datetime:
 
 def slot_jobs(slot: datetime) -> list:
     # 10년물 판단은 매일 돌리지 않는다 → 주간 정기 + 이벤트 (data/bond_view_schedule.py, alerts.py가 점검)
-    return [summarize_telegram, summarize_news, summarize_buyside]
+    jobs = [summarize_telegram, summarize_news, summarize_buyside]
+    if slot.hour < 12:  # 기업 뉴스는 아침 채널 글(06~08시)을 하루 한 번만
+        jobs.append(summarize_company_news)
+    return jobs
 
 
 JOB_FILES = {"summarize_telegram": config.SUMMARY_FILE, "summarize_news": config.NEWS_SUMMARY_FILE,
-             "summarize_buyside": config.BUYSIDE_SUMMARY_FILE, "summarize_bond_view": config.BOND_VIEW_FILE}
+             "summarize_buyside": config.BUYSIDE_SUMMARY_FILE, "summarize_bond_view": config.BOND_VIEW_FILE,
+             "summarize_company_news": config.COMPANY_NEWS_FILE}
 
 
 def pending_jobs(slot: datetime, jobs: list) -> list:

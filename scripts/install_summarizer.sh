@@ -1,5 +1,5 @@
 #!/bin/zsh
-# AI 요약(summarize.py: 뉴스 이슈 + 텔레그램 리서치 + 바이사이드 관점, 10년물 판단은 alerts.py가 주간·이벤트 때만)을 launchd에 등록: 매일 08:30 · 16:00
+# AI 요약(summarize.py: 뉴스 이슈 + 텔레그램 리서치 + 바이사이드 관점 + 미국 기업 뉴스(08:30만), 10년물 판단은 alerts.py가 주간·이벤트 때만)을 launchd에 등록: 매일 08:30 · 16:00
 # 정시 실행이 실패·누락돼도 10분마다 따라잡기 점검으로 그 회차를 다시 돌린다(summarize.py --catchup). 해제: zsh scripts/install_summarizer.sh uninstall
 set -e
 LABEL="com.kevinlee.market-dashboard-summarizer"

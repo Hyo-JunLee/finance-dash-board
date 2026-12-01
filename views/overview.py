@@ -146,8 +146,6 @@ def _load_intraday(label: str) -> dict:
     return out
 
 
-intraday = _load_intraday(period) if period in ("1일", "1주") else {}
-
 
 def _today_brief() -> None:
     """🧭 오늘 무엇이 바뀌었나 (규칙 기반, data/today_brief.py)."""
@@ -177,45 +175,54 @@ def _today_brief() -> None:
 _today_brief()
 
 st.html(CONTEXT_CSS)
-alert_css = []
-for group, keys in CARD_ROWS:
-    st.caption(f"**{group}**")
-    for col, key in zip(st.columns(len(keys)), keys):  # 3장짜리 줄도 빈칸 없이 꽉 채움
-        snap = snaps[key]
-        with col, st.container(border=True, key=f"card_{key}"):
-            if snap is None:
-                st.metric(SUMMARY_ITEMS[key][0], "N/A", help="데이터 수집 실패")
-                continue
-            st.metric(
-                # 기준 시각은 제목 줄에 (변화량 줄에 두면 좁은 화면에서 '11/…'처럼 잘림)
-                f"{'🟢 ' if snap.get('asof_kind') == 'live' else ''}{snap['label']} · {fmt_asof(snap)}",
-                _fmt_value(snap, key),
-                _fmt_delta(snap),
-                delta_color="gray" if _is_flat(snap) else _color(snap["chg"]),
-                delta_arrow="off" if _is_flat(snap) else "auto",
-                help="🟢 = 장중(최근 30분 안 체결) · 1년 범위 막대: 최근 1년 최저\\~최고 중 현재 위치 · 기간 변화는 금리면 bp, 나머지는 % · "
-                     "미니 차트 색은 선택한 차트 기간 동안의 방향",
-            )
-            st.html(context_html(snap))
-            intr = intraday.get(key)
-            if intr is not None and len(intr) > 1:  # 1일·1주: 장중
-                if period == "1일":
-                    bounds = session_bounds(intr, INTRADAY[key][2])
-                    show_chart(session_chart(intr, snap["chg"] >= 0, *bounds, base=snap["last"] - snap["chg"]))
-                else:
-                    show_chart(mini_chart(intr, intr.iloc[-1] >= intr.iloc[0], PERIODS[period]))
-            else:
-                days = PERIODS[period] if PERIODS[period] > 7 else 30  # 장중 데이터 없는 카드(국고 3년 등)는 일봉 1개월
-                spark = snap["series"][snap["series"].index >= pd.Timestamp(datetime.now() - timedelta(days=days))]
-                if len(spark) > 1:
-                    show_chart(mini_chart(spark, spark.iloc[-1] >= spark.iloc[0], days))
-                    if PERIODS[period] <= 7:
-                        st.caption("장중 데이터 없음 · 일봉 1개월")
-            if snap["z"] == snap["z"] and abs(snap["z"]) >= Z_ALERT:
-                alert_css.append(f".st-key-card_{key} {{ border-color:#f0a35a !important; }}")
-if alert_css:
-    st.html(f"<style>{' '.join(alert_css)}</style>")
 
+
+@st.fragment(run_every="60s")  # 지수 카드·그래프만 1분마다 다시 그림 (숫자는 1분, 분봉은 2분 캐시)
+def _cards() -> None:
+    snaps = {k: get_snapshot(k) for _, keys in CARD_ROWS for k in keys}
+    intraday = _load_intraday(period) if period in ("1일", "1주") else {}
+    alert_css = []
+    for group, keys in CARD_ROWS:
+        st.caption(f"**{group}**")
+        for col, key in zip(st.columns(len(keys)), keys):  # 3장짜리 줄도 빈칸 없이 꽉 채움
+            snap = snaps[key]
+            with col, st.container(border=True, key=f"card_{key}"):
+                if snap is None:
+                    st.metric(SUMMARY_ITEMS[key][0], "N/A", help="데이터 수집 실패")
+                    continue
+                st.metric(
+                    # 기준 시각은 제목 줄에 (변화량 줄에 두면 좁은 화면에서 '11/…'처럼 잘림)
+                    f"{'🟢 ' if snap.get('asof_kind') == 'live' else ''}{snap['label']} · {fmt_asof(snap)}",
+                    _fmt_value(snap, key),
+                    _fmt_delta(snap),
+                    delta_color="gray" if _is_flat(snap) else _color(snap["chg"]),
+                    delta_arrow="off" if _is_flat(snap) else "auto",
+                    help="🟢 = 장중(최근 30분 안 체결) · 1년 범위 막대: 최근 1년 최저\\~최고 중 현재 위치 · 기간 변화는 금리면 bp, 나머지는 % · "
+                         "미니 차트 색은 선택한 차트 기간 동안의 방향",
+                )
+                st.html(context_html(snap))
+                intr = intraday.get(key)
+                if intr is not None and len(intr) > 1:  # 1일·1주: 장중
+                    if period == "1일":
+                        bounds = session_bounds(intr, INTRADAY[key][2])
+                        show_chart(session_chart(intr, snap["chg"] >= 0, *bounds, base=snap["last"] - snap["chg"]))
+                    else:
+                        show_chart(mini_chart(intr, intr.iloc[-1] >= intr.iloc[0], PERIODS[period]))
+                else:
+                    days = PERIODS[period] if PERIODS[period] > 7 else 30  # 장중 데이터 없는 카드(국고 3년 등)는 일봉 1개월
+                    spark = snap["series"][snap["series"].index >= pd.Timestamp(datetime.now() - timedelta(days=days))]
+                    if len(spark) > 1:
+                        show_chart(mini_chart(spark, spark.iloc[-1] >= spark.iloc[0], days))
+                        if PERIODS[period] <= 7:
+                            st.caption("장중 데이터 없음 · 일봉 1개월")
+                if snap["z"] == snap["z"] and abs(snap["z"]) >= Z_ALERT:
+                    alert_css.append(f".st-key-card_{key} {{ border-color:#f0a35a !important; }}")
+    if alert_css:
+        st.html(f"<style>{' '.join(alert_css)}</style>")
+
+
+
+_cards()
 st.divider()
 
 # ── 미국 경제지표 ────────────────────────────────────

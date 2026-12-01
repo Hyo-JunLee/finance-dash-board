@@ -29,3 +29,24 @@ def test_pending_jobs_by_file_time(tmp_path, monkeypatch):
     monkeypatch.setattr(sm, "JOB_FILES", files)
     jobs = [sm.summarize_telegram, sm.summarize_news, sm.summarize_buyside]
     assert sm.pending_jobs(slot, jobs) == [sm.summarize_news, sm.summarize_buyside]
+
+
+def test_company_news_morning_only():
+    assert sm.summarize_company_news in sm.slot_jobs(datetime(2026, 12, 1, 8, 30))
+    assert sm.summarize_company_news not in sm.slot_jobs(datetime(2026, 12, 1, 16, 0))
+
+
+def test_company_news_post_filter():
+    posts = [
+        {"handle": "hanaglobalbottomup", "text": "[하나 글로벌 기업분석 데일리 뉴스]\n12/1 하나증권\nNvidia ..."},
+        {"handle": "hanaglobalbottomup", "text": "하나증권 중국기업분석\n\n[중국 Spot News]\n▶북방화창"},
+        {"handle": "hanaglobalbottomup", "text": "◈하나증권 해외주식분석◈\n\n★ 리포트\n▶ 자료: https://..."},
+        {"handle": "Samsung_Global_AI_SW", "text": "엔비디아, 수출통제 준수 프로그램 강화"},
+        {"handle": "Samsung_Global_AI_SW", "text": ""},
+    ]
+    kept = sm.company_news_posts(posts)
+    assert [p["text"].split("\n")[0] for p in kept] == ["[하나 글로벌 기업분석 데일리 뉴스]", "엔비디아, 수출통제 준수 프로그램 강화"]
+
+
+def test_clean_tickers():
+    assert sm.clean_tickers([" nvda", "BRK.B", "NVDA", "오픈AI", "9988.HK", "A", "B", "C"]) == ["NVDA", "BRK-B", "A", "B"]

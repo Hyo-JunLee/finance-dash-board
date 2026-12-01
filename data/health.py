@@ -157,6 +157,14 @@ def check_telegram():
                 status = WARN
         except (FileNotFoundError, ValueError, KeyError):
             parts.append(f"{label} 없음")
+    try:  # 미국 기업 뉴스: 아침 08:30 회차만 → 하루(+따라잡기 여유) 26시간까지 정상
+        made = datetime.fromisoformat(json.loads(config.COMPANY_NEWS_FILE.read_text())["generated_at"])
+        hours = (datetime.now() - made).total_seconds() / 3600
+        parts.append(f"기업 뉴스 {hours:.0f}시간 전 (아침만)")
+        if hours > 26 and status == OK:
+            status = WARN
+    except (FileNotFoundError, ValueError, KeyError):
+        parts.append("기업 뉴스 없음")
     return _result(name, used, status, f"{oldest:%m/%d %H:%M}", " · ".join(parts) + " (하루 2회 08:30·16:00)")
 
 
