@@ -17,9 +17,13 @@
 | 데이터 상태 | 소스별 신선도 점검, 수집기 실행 기록 |
 | 내 포트폴리오 | 거래·배당 기록 → 이동평균 단가, 실현·평가 손익, 시간가중수익률(로컬 전용, 공개 배포 시 숨김) |
 
-| 채권 | 매크로 서프라이즈 |
+| 채권 · 금리 분해 (기대경로 vs 텀 프리미엄) | 채권 · FOMC 전후 이벤트 스터디 |
 |---|---|
-| ![채권](docs/screenshots/bonds.png) | ![서프라이즈](docs/screenshots/macro_surprise.png) |
+| ![금리 분해](docs/screenshots/bonds.png) | ![FOMC 전후](docs/screenshots/fomc.png) |
+| **매크로 · 서프라이즈 지수 (씨티 방식)** | **미국 증시** |
+| ![서프라이즈](docs/screenshots/macro_surprise.png) | ![미국 증시](docs/screenshots/global.png) |
+| **국내 증시** | |
+| ![국내 증시](docs/screenshots/korea.png) | |
 
 ## 데이터 소스 (모두 무료)
 
