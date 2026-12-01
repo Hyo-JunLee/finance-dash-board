@@ -1,0 +1,45 @@
+"""⚡ 발표 속보: 중요 지표만, 한 번만, 전월비/전년비 구분, 오래된 건 안 보냄."""
+from datetime import datetime
+
+import data.consensus as dc
+import data.release_flash as rf
+
+NY = rf.NY
+ROWS = [{"gmt": "8:30", "eventName": "CPI", "actual": "0.4%", "consensus": "0.3%", "previous": "0.3%"},
+        {"gmt": "8:30", "eventName": "CPI", "actual": "3.0%", "consensus": "3.0%", "previous": "2.9%"},
+        {"gmt": "8:30", "eventName": "Initial Jobless Claims", "actual": "210K", "consensus": "215K", "previous": "220K"},
+        {"gmt": "10:00", "eventName": "ISM Manufacturing PMI", "actual": "&nbsp;", "consensus": "55.0", "previous": "55.5"}]
+
+
+def _setup(tmp_path, monkeypatch, rows):
+    monkeypatch.setattr(rf, "STATE", tmp_path / "flash.json")
+    monkeypatch.setattr(dc, "fetch_day", lambda d: rows)
+
+
+def test_flash_once_with_labels(tmp_path, monkeypatch):
+    _setup(tmp_path, monkeypatch, ROWS)
+    sent, posted = [], []
+    rf.check(datetime(2026, 12, 10, 8, 31, tzinfo=NY), send=sent.append, channel=posted.append, url="http://x:8501")
+    assert len(sent) == 1 and "8501" in sent[0] and "8501" not in posted[0]
+    assert "CPI (전월비) 0.4% (예상 0.3% · 이전 0.3%) ▲상회" in sent[0]
+    assert "CPI (전년비) 3.0% (예상 3.0% · 이전 2.9%) = 부합" in sent[0]
+    assert "Jobless" not in sent[0] and "실업수당" not in sent[0]          # 중요 지표 아님
+    rf.check(datetime(2026, 12, 10, 8, 32, tzinfo=NY), send=sent.append)
+    assert len(sent) == 1                                                   # 다시 안 보냄
+
+
+def test_late_indicator_sent_separately_and_stale_skipped(tmp_path, monkeypatch):
+    rows = [dict(r) for r in ROWS]
+    _setup(tmp_path, monkeypatch, rows)
+    sent = []
+    rf.check(datetime(2026, 12, 10, 10, 1, tzinfo=NY), send=sent.append)
+    assert sent == []                                       # 8:30은 60분 지남, ISM은 아직 빔
+    rows[3]["actual"] = "54.1"
+    rf.check(datetime(2026, 12, 10, 10, 40, tzinfo=NY), send=sent.append)
+    assert len(sent) == 1 and "ISM 제조업 PMI 54.1 (예상 55.0 · 이전 55.5) ▼하회" in sent[0]
+
+
+def test_window():
+    assert rf.in_window(datetime(2026, 12, 10, 8, 30, tzinfo=NY))
+    assert not rf.in_window(datetime(2026, 12, 10, 13, 0, tzinfo=NY))
+    assert not rf.in_window(datetime(2026, 12, 12, 9, 0, tzinfo=NY))      # 토요일

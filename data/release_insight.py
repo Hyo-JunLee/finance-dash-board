@@ -23,6 +23,7 @@ STORE = config.CACHE_DIR / "release_insights.json"
 HISTORY = config.BASE_DIR / "collected" / "release_insights.jsonl"
 WAIT = timedelta(minutes=30)       # 발표 후 시장 반응을 볼 시간
 GIVE_UP = timedelta(hours=10)      # 이보다 늦으면(맥이 오래 꺼져 있었음) 건너뜀
+MAX_WAIT = timedelta(minutes=90)   # 같은 시각 중요 지표 중 실제치가 아직 빈 게 있으면 이때까지 기다림 (예: ISM이 Nasdaq에 늦게 올라옴)
 # 이 지표가 들어 있는 발표 묶음만 해석 (주간 실업수당 청구만 있는 날 등은 건너뜀)
 TRIGGERS = {"cpi", "core cpi", "pce price index", "core pce price index", "nonfarm payrolls", "unemployment rate",
             "gdp", "retail sales", "ppi", "core ppi", "jolts job openings", "ism manufacturing pmi",
@@ -83,6 +84,12 @@ def release_slots(rows: list[dict], day) -> list[tuple[datetime, list[dict]]]:
             h, m = map(int, t.split(":"))
             out.append((datetime(day.year, day.month, day.day, h, m, tzinfo=NY), group))
     return sorted(out, key=lambda x: x[0])
+
+
+def pending(group: list[dict]) -> list[str]:
+    """같은 시각 묶음 중 실제치가 아직 안 나온 중요 지표 이름."""
+    return [r["eventName"].strip() for r in group if r["eventName"].strip().lower() in TRIGGERS
+            and (r.get("actual") or "").strip() in ("", "&nbsp;")]
 
 
 def slot_key(t: datetime) -> str:
@@ -279,6 +286,8 @@ def check_and_run(now: datetime | None = None, send=None, log=None) -> list[dict
         for t, group in release_slots(rows, day):
             key = slot_key(t)
             if key in done or not (t + WAIT <= now <= t + GIVE_UP):
+                continue
+            if now < t + MAX_WAIT and pending(group):  # 한 지표만으로 해석하고 끝내지 않게
                 continue
             facts = build_facts(t, group, market_reaction(t))
             data, meta = interpret(facts)

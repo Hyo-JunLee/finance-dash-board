@@ -70,3 +70,24 @@ def test_insight_age_and_fresh_rule():
     assert ui.insight_age(ins, pd.Timestamp("2026-11-25 23:00", tz="Asia/Seoul")) == 0
     assert ui.insight_age(ins, pd.Timestamp("2026-11-26 09:00", tz="Asia/Seoul")) == 1
     assert ui._age_label(8) == "8일 전"
+
+
+def test_waits_for_other_key_indicator_up_to_90min(tmp_path, monkeypatch):
+    """JOLTS만 나오고 ISM이 아직 비어 있으면 기다렸다가 함께 해석 (90분 넘으면 있는 것만)."""
+    monkeypatch.setattr(ri, "STORE", tmp_path / "s.json")
+    monkeypatch.setattr(ri, "HISTORY", tmp_path / "h.jsonl")
+    rows = [{"gmt": "10:00", "eventName": "JOLTS Job Openings", "actual": "7.74M", "consensus": "7.44M", "previous": "7.52M"},
+            {"gmt": "10:00", "eventName": "ISM Manufacturing PMI", "actual": "&nbsp;", "consensus": "55.0", "previous": "55.5"}]
+    import data.consensus as dc
+    monkeypatch.setattr(dc, "fetch_day", lambda d: rows if d == DAY else [])
+    monkeypatch.setattr(ri, "market_reaction", lambda t: [])
+    monkeypatch.setattr(ri, "build_facts", lambda t, g, r: "facts")
+    monkeypatch.setattr(ri, "interpret", lambda f: ({"headline": "h", "result": "r", "meaning": "m", "fed": "f",
+                                                     "market": "k"}, {}))
+    ny = lambda h, m: datetime(2026, 11, 25, h, m, tzinfo=ri.NY)
+    assert ri.check_and_run(ny(10, 35)) == []          # ISM 대기
+    rows[1]["actual"] = "54.1"
+    assert len(ri.check_and_run(ny(10, 45))) == 1      # 둘 다 나옴 → 실행
+    monkeypatch.setattr(ri, "STORE", tmp_path / "s2.json")
+    rows[1]["actual"] = "&nbsp;"
+    assert len(ri.check_and_run(ny(11, 31))) == 1      # 90분 지나면 있는 것만으로

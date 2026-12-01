@@ -77,6 +77,7 @@ streamlit run app.py        # http://localhost:8501
 - 대시보드 자동 실행(macOS 로그인 시): `zsh scripts/install_dashboard.sh`
 - AI 요약(오늘의 이슈·리서치 코멘트·바이사이드 관점, 하루 2회 08:30·16:00 · 미국 기업 뉴스는 08:30만 — 맥이 꺼져 있었거나 인터넷 없이 실패하면 10분마다 따라잡기, 로그인된 Claude Code `claude -p` 사용 · 도구 없음 · 출처 id 검증): `python summarize.py`, 자동 실행 등록 `zsh scripts/install_summarizer.sh`
 - 휴대폰 알림·발표 해석(이례적 변동 ⚡ 알림, 미 국채 2년·10년 큰 변동 알림(하루 ±8/12/16bp · 30분 ±4bp · 10Y−2Y 하루 ±6bp, 그 시각 발표 지표 함께), 🧠 발표 해석, 10분마다 점검·같은 항목은 하루 한 번, 해석은 `claude -p` 사용): `.env`에 `TELEGRAM_BOT_TOKEN`·`TELEGRAM_CHAT_ID` 입력 후 `python alerts.py --test`, 자동 실행 등록 `zsh scripts/install_alerts.sh`
+- ⚡ 발표 속보(중요 지표 실제치가 나오면 AI 없이 숫자·예상 대비 상회/하회만 바로 개인 채팅 + 내 채널로, BLS 지표는 발표 1\~2분 안 · 발표 시간대에만 1분 간격 점검): `python flash.py --dry`로 미리보기, 자동 실행 등록 `zsh scripts/install_flash.sh`
 - 테스트: `pip install -r requirements-dev.txt && python -m pytest`
 
 ## 공개 배포 (Streamlit Community Cloud)
