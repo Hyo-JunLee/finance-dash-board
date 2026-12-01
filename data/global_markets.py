@@ -267,10 +267,16 @@ def extended_quote(bars: pd.Series, daily: pd.Series, now: pd.Timestamp) -> dict
 
 
 @st.cache_data(ttl=60, show_spinner=False)
-def quote_table() -> pd.DataFrame:
+def quote_table(watch: tuple[tuple[str, str, str], ...] = ()) -> pd.DataFrame:
     """주요 종목 시세표 (investing.com 스타일): 현재가, 전 거래일 종가 대비 변화·등락률, 상태, 기준 시각(KST).
-    장중이면 1분봉 최신값(최대 15분 지연), 아니면 정규장 종가."""
+    장중이면 1분봉 최신값(최대 15분 지연), 아니면 정규장 종가.
+    watch: 관심 종목 ((티커, 이름, 섹터), ...) — 기본 목록에 없으면 더하고, '관심' 열을 True로 표시."""
     sectors = {**STOCK_SECTOR, **EXTRA_QUOTES}
+    names = dict(KR_NAMES)
+    for t, name, sec in watch:
+        sectors.setdefault(t, sec)
+        names.setdefault(t, name)
+    starred = {t for t, _, _ in watch}
     tickers = tuple(sectors)
     daily = get_closes(tickers, "1mo")
     missing = [t for t in tickers if t not in daily or daily[t].isna().all()]
@@ -281,7 +287,7 @@ def quote_table() -> pd.DataFrame:
         except Exception:
             pass
     closes, status = apply_market_status(daily)
-    shares = get_shares(list(STOCK_SECTOR) + ["TSM"])  # ETF는 시가총액 개념이 없어 제외
+    shares = get_shares(list(STOCK_SECTOR) + ["TSM"] + [t for t in starred if sectors[t] != "ETF"])  # ETF는 시가총액 제외
     try:
         ext_bars = _extended_bars(tickers)
     except Exception:
@@ -297,7 +303,7 @@ def quote_table() -> pd.DataFrame:
         ext = extended_quote(ext_bars[t], s, now) if t in ext_bars else None
         # 상태는 종목별 마지막 체결이 아니라 시계로 판정 (시간외에 거래가 뜸한 종목도 세션은 같음)
         state = {"프리마켓": "🌅 프리마켓", "애프터마켓": "🌙 애프터마켓"}.get(session, status.loc[t, "상태"])
-        rows.append({"종목": KR_NAMES.get(t, t), "티커": t, "섹터": sectors[t], "현재가": last,
+        rows.append({"관심": t in starred, "종목": names.get(t, t), "티커": t, "섹터": sectors[t], "현재가": last,
                      "전일 대비": last - prev, "등락률": (last / prev - 1) * 100,
                      "시간외 가격": ext["price"] if ext else None, "시간외 등락률": ext["pct"] if ext else None,
                      "시간외 구분": ext["session"] if ext else None, "시간외 시각": ext["time"] if ext else None,

@@ -91,5 +91,6 @@ TTL_TELEGRAM = 60 * 10
 SUMMARY_FILE = CACHE_DIR / "telegram_summary.json"
 NEWS_SUMMARY_FILE = CACHE_DIR / "news_summary.json"
 BUYSIDE_SUMMARY_FILE = CACHE_DIR / "buyside_summary.json"
+WATCHLIST_FILE = CACHE_DIR / "watchlist.json"  # 미국 시세표 관심 종목 (화면에서 추가·삭제)
 COMPANY_NEWS_FILE = CACHE_DIR / "company_news.json"  # 미국 기업 뉴스 요약, 아침 08:30 회차에서만 갱신
 BOND_VIEW_FILE = CACHE_DIR / "bond_view.json"      # 10년물 AI 판단, 아침 08:30 실행에서만 갱신

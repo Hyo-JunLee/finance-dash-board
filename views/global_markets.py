@@ -5,6 +5,7 @@ import streamlit as st
 
 import config
 from data import global_markets as gm
+from data import watchlist as wl
 from data.telegram import load_summary
 from data.earnings import KST_HINT, upcoming
 from data.hyperliquid import is_weekend
@@ -116,11 +117,18 @@ def _pct_md(v) -> str:
     return f":{'red' if v > 0 else 'blue' if v < 0 else 'gray'}[{v:+.1f}%]"
 
 
+def _watch() -> tuple[tuple[str, str, str], ...]:
+    """관심 종목 (티커, 이름, 섹터). 공개 모드에선 개인 목록을 쓰지 않음."""
+    if config.PUBLIC_MODE:
+        return ()
+    return tuple((t, m.get("name", t), m.get("sector", "기타")) for t, m in wl.load().items())
+
+
 def _ticker_moves(tickers: list[str]) -> dict[str, str]:
     """티커 → '전일 +0.8% · 프리 −1.0%'. 시세표에 있으면 그대로, 없으면 일봉으로 전일 등락만."""
     out = {}
     try:
-        q = gm.quote_table().set_index("티커")
+        q = gm.quote_table(_watch()).set_index("티커")
     except Exception:
         q = pd.DataFrame()
     extra = tuple(t for t in tickers if t not in q.index)
@@ -278,26 +286,58 @@ st.divider()
 SEMIS = ["NVDA", "AVGO", "AMD", "QCOM", "TXN", "AMAT", "MU", "TSM", "SOXL", "SOXS"]
 
 
+def _watch_editor(watch) -> None:
+    """관심 종목 추가·삭제 (서버 파일에 저장 → 맥·휴대폰 공통)."""
+    with st.popover(f"⭐ 관심 종목 편집 ({len(watch)})"):
+        with st.form("watch_add", clear_on_submit=True, border=False):
+            raw = st.text_input("티커 추가", placeholder="예: IONQ, HOOD, TQQQ, BRK.B")
+            if st.form_submit_button("추가", type="primary") and raw.strip():
+                with st.spinner("Yahoo에서 확인 중..."):
+                    ok, msg = wl.add(raw)
+                st.session_state["watch_msg"] = ("✅ " if ok else "⚠️ ") + msg
+                if ok:
+                    st.rerun()  # 기업 뉴스 등락도 새 목록으로
+        if msg := st.session_state.pop("watch_msg", None):
+            st.caption(msg)
+        for t, name, sec in watch:
+            c1, c2 = st.columns([5, 1], vertical_alignment="center")
+            c1.markdown(f"**{t}** · {name} · {sec}")
+            if c2.button("✕", key=f"watch_rm_{t}", help=f"{t} 삭제"):
+                wl.remove(t)
+                st.rerun()
+        if not watch:
+            st.caption("추가한 종목은 시세표 맨 위에 ⭐로 고정됨 · 기본 81개에 없는 중소형주·ETF도 가능")
+
+
 @st.fragment(run_every="60s")  # 이 표만 1분마다 다시 그림 (페이지 전체는 그대로)
 def _quote_section() -> None:
     q1, q2 = st.columns([3, 2], vertical_alignment="bottom")
     q1.subheader("📋 주요 종목 시세")
     search = q2.text_input("종목 검색", placeholder="이름 또는 티커 (예: 엔비디아, NVDA)", label_visibility="collapsed")
-    group = st.pills("구분", ["전체", "반도체", *gm.HEATMAP_STOCKS], default="전체", key="quote_group",
-                     label_visibility="collapsed") or "전체"
+    watch = _watch()
+    groups = ["전체", *(["⭐ 관심"] if watch else []), "반도체", *gm.HEATMAP_STOCKS]
+    group = st.pills("구분", groups, default="전체", key="quote_group", label_visibility="collapsed") or "전체"
+    if not config.PUBLIC_MODE:
+        _watch_editor(watch)
     with st.spinner("시세 불러오는 중..."):
-        quotes = gm.quote_table()
+        quotes = gm.quote_table(watch)
     if quotes.empty:
         st.warning("종목 시세를 불러오지 못했습니다.")
     else:
         q = quotes
-        if group == "반도체":
+        if group == "⭐ 관심":
+            q = q[q["관심"]]
+        elif group == "반도체":
             q = q[q["티커"].isin(SEMIS)]
         elif group != "전체":
             q = q[q["섹터"] == group]
         if search:
             q = q[q["종목"].str.contains(search, case=False) | q["티커"].str.contains(search, case=False)]
-        q = q.sort_values("시가총액($bn)", ascending=False, na_position="last")
+        # 관심 종목을 맨 위에(추가한 순서), 나머지는 시가총액 순
+        rank = {t: i for i, (t, _, _) in enumerate(watch)}
+        q = q.assign(_r=q["티커"].map(rank)).sort_values(["_r", "시가총액($bn)"], ascending=[True, False],
+                                                       na_position="last").drop(columns="_r")
+        q = q.assign(종목=q["종목"].where(~q["관심"], "⭐ " + q["종목"])).drop(columns="관심")
         # 프리마켓·애프터마켓 중엔 시간외 등락률·가격을 종목 바로 옆으로 (휴대폰에서 가로 스크롤 없이 보이게)
         extended = gm.market_session(pd.Timestamp.now(tz=gm.NY)) in ("프리마켓", "애프터마켓")
         order = (["종목", "시간외 등락률", "시간외 가격", "등락률", "현재가", "시간외 시각", "시간외 구분", "전일 대비",
