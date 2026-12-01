@@ -15,7 +15,8 @@ from datetime import date, timedelta
 import pandas as pd
 import requests
 import streamlit as st
-import yfinance as yf
+
+from data.yahoo import download_closes
 
 VIX_TERM = {"^VIX9D": "9일", "^VIX": "1개월", "^VIX3M": "3개월", "^VIX6M": "6개월"}
 TAIL = {"^SKEW": "SKEW", "^VVIX": "VVIX"}
@@ -29,8 +30,7 @@ _NAVER = "https://m.stock.naver.com/api/index"
 def vol_indices(years: int = 1) -> pd.DataFrame:
     """VIX 기간구조 + SKEW·VVIX 일봉 종가 (열 = 티커)."""
     tickers = list(VIX_TERM) + list(TAIL)
-    df = yf.download(tickers, period=f"{years}y", progress=False, auto_adjust=False)["Close"]
-    df = df.dropna(how="all")
+    df = download_closes(tickers, period=f"{years}y", auto_adjust=False).dropna(how="all")
     if df.empty:
         raise RuntimeError("Yahoo 변동성 지수 빈 응답")
     return df

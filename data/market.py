@@ -10,6 +10,7 @@ import streamlit as st
 import yfinance as yf
 
 import config
+from data.yahoo import download_closes
 from data.fred import get_fred_series
 from data.rates import get_yield_series
 
@@ -113,8 +114,7 @@ SESSIONLESS = {"KRW=X", "BTC-USD", "CL=F", "GC=F", "DX-Y.NYB", "ES=F", "NQ=F"}
 @st.cache_data(ttl=60, show_spinner=False)
 def get_intraday_last(symbols: tuple[str, ...]) -> dict[str, tuple[float, pd.Timestamp]]:
     """Yahoo 1분봉의 마지막 값과 시각(UTC). 일봉엔 시각이 없어 장중 갱신 시각을 따로 받는다."""
-    df = yf.download(list(symbols), period="1d", interval="1m", auto_adjust=False,
-                     progress=False, threads=True)["Close"]
+    df = download_closes(list(symbols), period="1d", interval="1m", auto_adjust=False)
     if isinstance(df, pd.Series):
         df = df.to_frame(symbols[0])
     out = {}

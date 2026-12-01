@@ -12,7 +12,8 @@ from datetime import date
 
 import pandas as pd
 import streamlit as st
-import yfinance as yf
+
+from data.yahoo import download_closes
 
 MONTH_CODES = "FGHJKMNQUVXZ"
 STEP = 0.25
@@ -31,7 +32,7 @@ def futures_rates(today: date, n: int = 10) -> dict[tuple[int, int], float]:
     """{(연, 월): 시장이 반영한 그 달 평균 실효금리 %} — 이번 달부터 n개월."""
     months = _months(today, n)
     syms = {_symbol(y, m): (y, m) for y, m in months}
-    df = yf.download(list(syms), period="10d", progress=False, auto_adjust=False)["Close"]
+    df = download_closes(list(syms), period="10d", auto_adjust=False)
     if isinstance(df, pd.Series):
         df = df.to_frame(next(iter(syms)))
     out = {}
@@ -98,7 +99,7 @@ def futures_history(today: date, months_back: int = 3, n: int = 13) -> pd.DataFr
     y0, m0 = today.year + (today.month - 1 - months_back) // 12, (today.month - 1 - months_back) % 12 + 1
     months = _months(date(y0, m0, 1), n + months_back)
     syms = {_symbol(y, m): (y, m) for y, m in months}
-    df = yf.download(list(syms), period=f"{months_back + 1}mo", progress=False, auto_adjust=False)["Close"]
+    df = download_closes(list(syms), period=f"{months_back + 1}mo", auto_adjust=False)
     if isinstance(df, pd.Series):
         df = df.to_frame(next(iter(syms)))
     df = df[[s for s in syms if s in df]].dropna(how="all")

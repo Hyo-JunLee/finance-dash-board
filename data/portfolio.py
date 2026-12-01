@@ -15,6 +15,7 @@ import streamlit as st
 import yfinance as yf
 
 import config
+from data.yahoo import download_closes
 
 DB_DIR = config.BASE_DIR / "portfolio"
 DB_DIR.mkdir(exist_ok=True)
@@ -85,7 +86,7 @@ def replace_table(table: str, df: pd.DataFrame) -> None:
 @st.cache_data(ttl=config.TTL_PRICE, show_spinner=False)
 def get_prices(tickers: tuple[str, ...], start: date) -> pd.DataFrame:
     """분할만 반영된 종가 (배당 미반영). 열=티커."""
-    df = yf.download(list(tickers), start=start, auto_adjust=False, progress=False, threads=True)["Close"]
+    df = download_closes(list(tickers), start=start, auto_adjust=False)
     return df if isinstance(df, pd.DataFrame) else df.to_frame(tickers[0])
 
 

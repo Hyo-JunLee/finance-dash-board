@@ -242,7 +242,10 @@ def _derivatives_us() -> None:
         c1.caption(dv.term_state(ratio).split(" — ")[0] + (" ⚠️" if ratio >= 1 else ""))
         for col, t, desc in ((c2, "^SKEW", "S&P 500 급락(꼬리위험)에 대비한 옵션 수요. 100 = 정규분포, 높을수록 급락 헤지 수요 큼"),
                              (c3, "^VVIX", "VIX 옵션의 내재변동성 = 변동성의 변동성. 높으면 VIX가 크게 튈 수 있다는 기대")):
-            s1 = vol[t].dropna()
+            s1 = vol[t].dropna() if t in vol else pd.Series(dtype=float)
+            if s1.empty:
+                col.caption(f"{dv.TAIL[t]} 데이터 없음 (Yahoo 빈 응답)")
+                continue
             pct = (s1 < s1.iloc[-1]).mean() * 100
             col.metric(dv.TAIL[t], f"{s1.iloc[-1]:.1f}", f"1년 중 상위 {100 - pct:.0f}%", delta_color="off",
                        delta_arrow="off", border=True, help=desc + f" · 기준 {s1.index[-1]:%m/%d}")

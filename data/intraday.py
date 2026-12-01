@@ -8,7 +8,8 @@
 import pandas as pd
 import requests
 import streamlit as st
-import yfinance as yf
+
+from data.yahoo import download_closes
 
 KST = "Asia/Seoul"
 NAVER_MINUTE = "https://api.stock.naver.com/chart/domestic/index/{code}/minute"
@@ -44,7 +45,7 @@ ROLLING_24H = {"BTC-USD"}             # 24시간·365일 → 1일 = 최근 24시
 def us_intraday(tickers: tuple[str, ...], label: str) -> dict[str, pd.Series]:
     """미국 지수·선물 장중 시계열 {티커: Series}. label: '1일'|'1주'."""
     period, interval = ("5d", "5m") if label == "1일" else ("5d", "15m")
-    df = yf.download(list(tickers), period=period, interval=interval, progress=False, auto_adjust=False)["Close"]
+    df = download_closes(list(tickers), period=period, interval=interval, auto_adjust=False)
     if isinstance(df, pd.Series):
         df = df.to_frame(tickers[0])
     out = {}
