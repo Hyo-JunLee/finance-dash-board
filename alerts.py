@@ -11,7 +11,7 @@
 4) 🏛️ FOMC 성명서 변화 요약 · 🗣️ 연준 인사 발언 판정 (data/fed_comms.py): 새로 나오면 claude -p 로 정리 → 화면·텔레그램
 5) 🧭 10년물 AI 판단 (data/bond_view_schedule.py): 토요일 정기 + CPI·고용·PCE·FOMC·10년물 급변 다음 날 아침만
 6) 📝 주간 채권·매크로 리뷰 (data/weekly_review.py): 토요일 09:00(KST) 이후 그 주 초안 작성 → 화면·텔레그램·collected/weekly/
-※ 4)·6)은 TELEGRAM_CHANNEL_ID(내 채널)가 있으면 채널에도 올림 (대시보드 주소 없이)
+※ 1)·3)·4)·6)은 TELEGRAM_CHANNEL_ID(내 채널)가 있으면 채널에도 올림 (대시보드 주소 없이)
 
   python alerts.py            # 점검 후 보냄
   python alerts.py --test     # 테스트 메시지 1건
@@ -63,7 +63,7 @@ def alert_text(snap: dict) -> str:
             f"평소 하루 변동의 {abs(snap['z']):.1f}배 · 기준 {snap['asof']:%m/%d %H:%M}")
 
 
-def check(now: datetime | None = None) -> list[str]:
+def check(now: datetime | None = None, channel=None) -> list[str]:
     from data.market import SUMMARY_ITEMS, get_snapshot
     from ui import Z_ALERT
     now = now or datetime.now()
@@ -86,7 +86,10 @@ def check(now: datetime | None = None) -> list[str]:
             out.append(alert_text(snap))
             new_keys.append(k)
     if out:
-        send("\n\n".join(out) + (f"\n\n📊 {DASHBOARD_URL}" if DASHBOARD_URL else ""))
+        body = "\n\n".join(out)
+        send(body + (f"\n\n📊 {DASHBOARD_URL}" if DASHBOARD_URL else ""))
+        if channel:  # 내 채널: 대시보드 주소(사설) 없이
+            channel(body)
         STATE.write_text(json.dumps(sorted(sent | set(new_keys))[-300:]))
         log.info(f"알림 {len(out)}건 보냄: {', '.join(new_keys)}")
     return out
@@ -109,15 +112,16 @@ def main() -> int:
         print("테스트 메시지를 보냈습니다")
         return 0
     failed = False
+    channel = send_channel if telegram and config.TELEGRAM_CHANNEL_ID else None
     if telegram:
         try:
-            check()
+            check(channel=channel)
         except Exception as e:
             log.exception(f"알림 점검 실패: {e}")
             failed = True
         try:
             from data.rate_alerts import check_and_send
-            check_and_send(send, DASHBOARD_URL, log=log)
+            check_and_send(send, DASHBOARD_URL, log=log, channel=channel)
         except Exception as e:
             log.exception(f"금리 알림 실패: {e}")
             failed = True
@@ -130,7 +134,6 @@ def main() -> int:
     try:  # 🏛️ FOMC 성명서 비교 요약 · 🗣️ 연준 인사 발언 판정 (data/fed_comms.py)
         from data import fed_comms
         from data.macro_regime import fomc_meetings
-        channel = send_channel if telegram and config.TELEGRAM_CHANNEL_ID else None
         fed_comms.check_statement(fomc_meetings(), send=send if telegram else None, log=log, channel=channel)
         fed_comms.check_speeches(send=send if telegram else None, log=log, channel=channel)
     except Exception as e:
@@ -145,7 +148,7 @@ def main() -> int:
     try:  # 📝 주간 채권·매크로 리뷰 (토요일 09:00 이후, data/weekly_review.py)
         from data.weekly_review import check_and_run as weekly_review
         weekly_review(send=send if telegram else None, log=log,
-                      channel=send_channel if telegram and config.TELEGRAM_CHANNEL_ID else None)
+                      channel=channel)
     except Exception as e:
         log.exception(f"주간 리뷰 실패: {e}")
         failed = True

@@ -144,7 +144,8 @@ def message(events: list[dict], snap: dict, now: pd.Timestamp, url: str = "") ->
             + (f"\n\n📊 {url}" if url else ""))
 
 
-def check_and_send(send, url: str = "", log=None, now: pd.Timestamp | None = None) -> list[dict]:
+def check_and_send(send, url: str = "", log=None, now: pd.Timestamp | None = None, channel=None) -> list[dict]:
+    """channel: 내 채널 전송 함수 (대시보드 주소 없이 같은 내용)."""
     from data.rates import get_cnbc_prev_close
     from data.release_insight import _cnbc_intraday
     now = now or pd.Timestamp.now(tz=NY)
@@ -162,7 +163,10 @@ def check_and_send(send, url: str = "", log=None, now: pd.Timestamp | None = Non
     events = evaluate(series, prev, now, state)
     if events:
         snap = {k: v for k, v in state.get("snap", {}).items()}
-        send(message(events, snap, now, url))
+        body = message(events, snap, now)
+        send(body + (f"\n\n📊 {url}" if url else ""))
+        if channel:
+            channel(body)
         if log:
             log.info(f"금리 알림 {len(events)}건: " + ", ".join(e["kind"] + ":" + e.get("sym", "curve") for e in events))
     STATE.write_text(json.dumps(state, ensure_ascii=False))
