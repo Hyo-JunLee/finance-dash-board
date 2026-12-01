@@ -27,7 +27,7 @@ MAX_WAIT = timedelta(minutes=90)   # 같은 시각 중요 지표 중 실제치�
 # 이 지표가 들어 있는 발표 묶음만 해석 (주간 실업수당 청구만 있는 날 등은 건너뜀)
 TRIGGERS = {"cpi", "core cpi", "pce price index", "core pce price index", "nonfarm payrolls", "unemployment rate",
             "gdp", "retail sales", "ppi", "core ppi", "jolts job openings", "ism manufacturing pmi",
-            "ism non-manufacturing pmi"}
+            "ism non-manufacturing pmi", "ism services pmi"}
 # 시장 반응: 금리는 CNBC 장중 차트(1분봉, 미 동부 시각, 최근 5거래일), 나머지는 Yahoo 5분봉
 # (2년물 국채 선물 ZT=F 가격 환산은 만기 교체 때 방향까지 틀려서 쓰지 않음)
 YIELDS = [("미 2년물", "US2Y"), ("미 10년물", "US10Y")]
@@ -229,7 +229,7 @@ def interpret_close(facts: str) -> str:
     return drop_sentences(text, bad) if bad else text
 
 
-def add_close(ins: dict, send=None, log=None) -> dict:
+def add_close(ins: dict, send=None, log=None, channel=None) -> dict:
     """해석에 장 마감 반응 한 줄을 덧붙여 저장하고 텔레그램으로 짧게 보낸다."""
     t = datetime.strptime(ins["slot"], "%Y-%m-%d %H:%M ET").replace(tzinfo=NY)
     close = datetime(t.year, t.month, t.day, 16, 0, tzinfo=NY)
@@ -250,6 +250,8 @@ def add_close(ins: dict, send=None, log=None) -> dict:
         except Exception as e:
             if log:
                 log.warning(f"장 마감 반응 텔레그램 전송 실패: {e}")
+    if channel:  # 내 채널 (send_channel은 실패해도 로그만)
+        channel(close_text(ins))
     if log:
         log.info(f"장 마감 반응 덧붙임: {ins['slot']}")
     return ins
@@ -272,7 +274,7 @@ def telegram_text(ins: dict) -> str:
     return f"🧠 {ins['when_kst']} 발표 해석 (KST)\n{ins['headline']}\n\n{body}"
 
 
-def check_and_run(now: datetime | None = None, send=None, log=None) -> list[dict]:
+def check_and_run(now: datetime | None = None, send=None, log=None, channel=None) -> list[dict]:
     """오늘 발표 묶음 중 30분이 지났고 아직 해석하지 않은 것을 해석. 새로 만든 해석 목록을 돌려준다."""
     from data.consensus import fetch_day
     now = (now or datetime.now(NY)).astimezone(NY)
@@ -305,6 +307,8 @@ def check_and_run(now: datetime | None = None, send=None, log=None) -> list[dict
                 except Exception as e:
                     if log:
                         log.warning(f"해석 텔레그램 전송 실패: {e}")
+            if channel:
+                channel(telegram_text(ins))
             if log:
                 log.info(f"발표 해석 저장: {key} ({', '.join(ins['events'][:4])}…)")
             new.append(ins)
@@ -313,7 +317,7 @@ def check_and_run(now: datetime | None = None, send=None, log=None) -> list[dict
     for ins in load():
         if "close" not in ins and close_time(ins["slot"]) <= now <= close_time(ins["slot"]) + CLOSE_GIVE_UP:
             try:
-                add_close(ins, send=send, log=log)
+                add_close(ins, send=send, log=log, channel=channel)
             except Exception as e:
                 if log:
                     log.warning(f"장 마감 반응 실패 ({ins['slot']}): {e}")

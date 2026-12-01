@@ -35,7 +35,9 @@ def test_check_and_run_waits_30min_and_runs_once(tmp_path, monkeypatch):
                                                                          "fed": "f", "market": "k"}, {}))
     ny = lambda h, m: datetime(2026, 11, 25, h, m, tzinfo=ri.NY)
     assert ri.check_and_run(ny(8, 50), send=sent.append) == []             # 30분 전
-    assert len(ri.check_and_run(ny(9, 5), send=sent.append)) == 1          # 30분 지남 → 실행
+    posted = []
+    assert len(ri.check_and_run(ny(9, 5), send=sent.append, channel=posted.append)) == 1  # 30분 지남 → 실행
+    assert posted == sent                                                   # 내 채널에도 같은 해석
     assert ri.check_and_run(ny(9, 15), send=sent.append) == []             # 이미 함
     assert len(calls) == 1 and sent[0].startswith("🧠 11/25 22:30 발표 해석")
     assert ri.load()[0]["slot"] == "2026-11-25 08:30 ET"

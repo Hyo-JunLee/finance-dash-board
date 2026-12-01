@@ -1,6 +1,7 @@
 """⚡ 발표 속보: 중요 지표 실제치가 나오면 AI 없이 숫자만 바로 텔레그램(개인 + 내 채널)으로 보낸다.
 
 - 대상: 🧠 발표 해석과 같은 중요 지표(data/release_insight.TRIGGERS) — CPI·PCE·고용·실업률·GDP·소매판매·PPI·JOLTS·ISM
+  + 시간당 임금(전월비·전년비)
 - 실제치: Nasdaq 캘린더 + BLS 직접(data/bls.py, CPI·PPI·고용·JOLTS는 발표 1~2분 안)
 - 같은 행은 한 번만 (.cache/release_flash_state.json). 같은 시각 지표가 따로 나오면(ISM만 늦게 등) 나온 것부터 보냄
 - 발표 후 STALE(60분)이 지난 행은 보내지 않음 (맥이 잠들었다 깬 뒤 옛 속보가 몰려가지 않게)
@@ -22,7 +23,11 @@ NAME_KO = {
     "nonfarm payrolls": "비농업 고용", "unemployment rate": "실업률", "gdp": "GDP", "retail sales": "소매판매",
     "ppi": "PPI", "core ppi": "근원 PPI", "jolts job openings": "JOLTS 구인건수",
     "ism manufacturing pmi": "ISM 제조업 PMI", "ism non-manufacturing pmi": "ISM 서비스업 PMI",
+    "ism services pmi": "ISM 서비스업 PMI",
+    "average hourly earnings": "시간당 임금 (전월비)", "average hourly earnings (yoy)": "시간당 임금 (전년비)",
 }
+# 🧠 해석 대상(TRIGGERS) 외에 속보에만 더하는 지표 (고용 보고서의 임금)
+EXTRA = {"average hourly earnings", "average hourly earnings (yoy)"}
 # 전월비·전년비가 같은 이름으로 두 줄 오는 지표 → 이전치 절댓값이 작은 쪽이 전월비
 DUAL = {"cpi", "core cpi", "ppi", "core ppi", "pce price index", "core pce price index", "retail sales"}
 
@@ -60,7 +65,7 @@ def line(label: str, r: dict) -> str:
     cons, prev = (r.get("consensus") or "").strip(), (r.get("previous") or "").replace("&nbsp;", "").strip()
     meta = " · ".join(x for x in (f"예상 {cons}" if cons else "", f"이전 {prev}" if prev else "") if x)
     verdict = "" if a is None or c is None else " ▲상회" if a > c + 1e-9 else " ▼하회" if a < c - 1e-9 else " = 부합"
-    src = " [BLS]" if r.get("source") == "BLS" else ""
+    src = f" [{r['source']}]" if r.get("source") else ""
     return f"• {label} {r['actual'].strip()}" + (f" ({meta})" if meta else "") + verdict + src
 
 
@@ -77,7 +82,7 @@ def check(now: datetime | None = None, send=None, channel=None, url: str = "", l
     by_time: dict[str, list[dict]] = {}
     for r in rows:
         gmt = (r.get("gmt") or "").strip()
-        if ":" in gmt and r["eventName"].strip().lower() in TRIGGERS:
+        if ":" in gmt and r["eventName"].strip().lower() in TRIGGERS | EXTRA:
             by_time.setdefault(gmt, []).append(r)
     msgs, new = [], []
     for gmt, group in sorted(by_time.items()):
@@ -85,6 +90,9 @@ def check(now: datetime | None = None, send=None, channel=None, url: str = "", l
         t = now.replace(hour=h, minute=m, second=0, microsecond=0)
         if not (t <= now <= t + STALE):
             continue
+        order = list(NAME_KO)  # 표시 순서: 헤드라인 지표 먼저 (Nasdaq은 알파벳순)
+        group = sorted(group, key=lambda r: order.index(r["eventName"].strip().lower())
+                       if r["eventName"].strip().lower() in order else len(order))
         labels = _labels(group)
         lines = []
         for r in group:
@@ -97,9 +105,9 @@ def check(now: datetime | None = None, send=None, channel=None, url: str = "", l
             msgs.append(f"⚡ 발표 속보 · {t.astimezone(KST):%m/%d %H:%M} KST\n" + "\n".join(lines))
     if not msgs:
         return []
-    body = "\n\n".join(msgs) + "\n\n🧠 해석은 발표 30분 뒤"
+    body = "\n\n".join(msgs)
     if send:
-        send(body + (f"\n📊 {url}" if url else ""))
+        send(body + (f"\n\n📊 {url}" if url else ""))
     if channel:
         channel(body)
     STATE.write_text(json.dumps(sorted(sent | set(new))[-300:], ensure_ascii=False))

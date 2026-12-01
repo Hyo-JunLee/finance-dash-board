@@ -35,14 +35,17 @@ def parse_value(text: str | None) -> float | None:
 
 
 def fetch_day(release_day: date) -> list[dict]:
-    """미 동부 release_day에 발표된 미국 지표 목록. BLS 지표(CPI·PPI·고용·JOLTS)는 Nasdaq이 비워 둔
-    실제치를 BLS 공식 값으로 채운다 (data/bls.py — Nasdaq 게시가 20분 넘게 늦는 경우가 있음)."""
+    """미 동부 release_day에 발표된 미국 지표 목록. BLS 지표(CPI·PPI·고용·JOLTS)와 ISM PMI는 Nasdaq이 비워 둔
+    실제치를 원 발표처 값으로 채운다 (data/bls.py·data/ism.py — Nasdaq 게시가 30분 넘게 늦는 경우가 있음)."""
     rows = _fetch_day_nasdaq(release_day)
-    try:
-        from data import bls
-        return bls.fill_nasdaq_rows(release_day, rows, datetime.now(ZoneInfo("America/New_York")))
-    except Exception:
-        return rows
+    now = datetime.now(ZoneInfo("America/New_York"))
+    from data import bls, ism  # ISM PMI는 ISM 보도자료(PR Newswire)에서 (data/ism.py)
+    for fill in (bls.fill_nasdaq_rows, ism.fill_nasdaq_rows):
+        try:
+            rows = fill(release_day, rows, now)
+        except Exception:
+            pass
+    return rows
 
 
 def _fetch_day_nasdaq(release_day: date) -> list[dict]:

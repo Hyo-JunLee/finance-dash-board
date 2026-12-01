@@ -43,3 +43,16 @@ def test_window():
     assert rf.in_window(datetime(2026, 12, 10, 8, 30, tzinfo=NY))
     assert not rf.in_window(datetime(2026, 12, 10, 13, 0, tzinfo=NY))
     assert not rf.in_window(datetime(2026, 12, 12, 9, 0, tzinfo=NY))      # 토요일
+
+
+def test_jobs_report_includes_wages(tmp_path, monkeypatch):
+    rows = [{"gmt": "08:30", "eventName": "Nonfarm Payrolls", "actual": "165K", "consensus": "65K", "previous": "60K"},
+            {"gmt": "08:30", "eventName": "Unemployment Rate", "actual": "4.1%", "consensus": "4.2%", "previous": "4.2%"},
+            {"gmt": "08:30", "eventName": "Average Hourly Earnings", "actual": "0.4%", "consensus": "0.3%", "previous": "0.3%"},
+            {"gmt": "08:30", "eventName": "Average Hourly Earnings (YoY)", "actual": "3.8%", "consensus": "3.7%", "previous": "3.7%"},
+            {"gmt": "08:30", "eventName": "Participation Rate", "actual": "62.4%", "consensus": "", "previous": "62.4%"}]
+    _setup(tmp_path, monkeypatch, rows)
+    sent = []
+    rf.check(datetime(2026, 11, 6, 8, 31, tzinfo=NY), send=sent.append)
+    assert "시간당 임금 (전월비) 0.4% (예상 0.3% · 이전 0.3%) ▲상회" in sent[0]
+    assert "시간당 임금 (전년비) 3.8%" in sent[0] and "Participation" not in sent[0]

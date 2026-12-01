@@ -11,7 +11,7 @@
 4) 🏛️ FOMC 성명서 변화 요약 · 🗣️ 연준 인사 발언 판정 (data/fed_comms.py): 새로 나오면 claude -p 로 정리 → 화면·텔레그램
 5) 🧭 10년물 AI 판단 (data/bond_view_schedule.py): 토요일 정기 + CPI·고용·PCE·FOMC·10년물 급변 다음 날 아침만
 6) 📝 주간 채권·매크로 리뷰 (data/weekly_review.py): 토요일 09:00(KST) 이후 그 주 초안 작성 → 화면·텔레그램·collected/weekly/
-※ 1)·3)·4)·6)은 TELEGRAM_CHANNEL_ID(내 채널)가 있으면 채널에도 올림 (대시보드 주소 없이)
+※ 1)·2)·3)·4)·6)은 TELEGRAM_CHANNEL_ID(내 채널)가 있으면 채널에도 올림 (대시보드 주소 없이)
 
   python alerts.py            # 점검 후 보냄
   python alerts.py --test     # 테스트 메시지 1건
@@ -127,7 +127,7 @@ def main() -> int:
             failed = True
     try:  # 발표 해석은 텔레그램 설정이 없어도 만들어 화면에 둔다
         from data.release_insight import check_and_run
-        check_and_run(send=send if telegram else None, log=log)
+        check_and_run(send=send if telegram else None, log=log, channel=channel)
     except Exception as e:
         log.exception(f"발표 해석 실패: {e}")
         failed = True
