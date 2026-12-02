@@ -110,3 +110,12 @@ def cnbc_intraday(symbol: str, label: str) -> pd.Series:
     days = sorted(set(session))[-SESSIONS[label]:]
     s = pd.Series(s.values, index=ny.tz_convert(KST).tz_localize(None))[pd.Index(session).isin(days)]
     return s.resample("15min").last().dropna() if label == "1주" else s
+
+
+def spread(a: pd.Series, b: pd.Series, tolerance: pd.Timedelta = pd.Timedelta(minutes=10)) -> pd.Series:
+    """a − b 장중 차이. CNBC 5분봉은 종목마다 분 단위가 어긋나(2년물 08:30, 10년물 08:26 …) 같은 시각끼리 맞추면
+    비어 버리므로, a의 각 시각에 그 직전(tolerance 안)의 b 값을 붙여 뺀다."""
+    if a is None or b is None or a.empty or b.empty:
+        return pd.Series(dtype=float)
+    b_on_a = b.sort_index().reindex(a.index, method="ffill", tolerance=tolerance)
+    return (a - b_on_a).dropna()

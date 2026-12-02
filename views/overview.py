@@ -139,10 +139,11 @@ def _load_intraday(label: str) -> dict:
                 out[key] = rates[sym] = cnbc_intraday(sym, label)
         except Exception:
             continue
-    if "US10Y" in rates and "US2Y" in rates:  # 10Y−2Y = 같은 시각끼리 차이
-        both = pd.concat([rates["US10Y"], rates["US2Y"]], axis=1, join="inner").dropna()
-        if len(both) > 1:
-            out["us2s10s"] = both.iloc[:, 0] - both.iloc[:, 1]
+    if "US10Y" in rates and "US2Y" in rates:  # 10Y−2Y (종목마다 분봉 시각이 어긋나 직전 값끼리 맞춤)
+        from data.intraday import spread
+        sp = spread(rates["US10Y"], rates["US2Y"])
+        if len(sp) > 1:
+            out["us2s10s"] = sp
     return out
 
 

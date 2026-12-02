@@ -16,6 +16,7 @@ from data.krx import REAL_10Y, kts_yields
 from data.macro import yahoo
 from data.market import card_context, fmt_asof, get_snapshot
 from data.rates import NOMINAL, get_treasury_curve
+from data.intraday import session_bounds
 from ui import CONTEXT_CSS, SERIES_COLORS, render_bond_briefs, _base_layout, curve_chart, kpi, line_chart, rate_card, returns_bar, show_chart
 
 st.title("채권")
@@ -348,6 +349,30 @@ def _bond_events() -> str:
 
 
 st.html(CONTEXT_CSS)
+RATE_CHART_DAYS = {"1일": 1, "1주": 7, "1개월": 30, "3개월": 90, "6개월": 180, "1년": 365}  # 1일·1주는 CNBC 장중
+_p1, _p2 = st.columns([3, 2], vertical_alignment="bottom")
+_p1.markdown("**📐 미국 금리 요약**")
+_rate_period = _p2.segmented_control("차트 기간", list(RATE_CHART_DAYS), default="1일", key="bd_rate_period") or "1일"
+
+
+def _rate_intraday(label: str) -> dict[str, pd.Series]:
+    """카드별 CNBC 장중 시계열. 10Y−2Y·BEI는 같은 시각끼리 차이 (BEI = 10년물 − TIPS 10년)."""
+    from data.intraday import cnbc_intraday, spread
+    raw = {}
+    for sym in ("US2Y", "US10Y", "US30Y", "US10YTIP"):
+        try:
+            raw[sym] = cnbc_intraday(sym, label)
+        except Exception:
+            pass
+
+    def diff(a, b_):
+        return spread(raw.get(a), raw.get(b_))
+    return {"us2y": raw.get("US2Y", pd.Series(dtype=float)), "us10y": raw.get("US10Y", pd.Series(dtype=float)),
+            "us30y": raw.get("US30Y", pd.Series(dtype=float)), "us2s10s": diff("US10Y", "US2Y"),
+            "real": raw.get("US10YTIP", pd.Series(dtype=float)), "bei": diff("US10Y", "US10YTIP")}
+
+
+_rate_intra = _rate_intraday(_rate_period) if _rate_period in ("1일", "1주") else {}
 _rb_top = b.real_bei_10y()
 _snaps = {k: get_snapshot(k) for k in ("us2y", "us10y", "us30y", "us2s10s")}
 for row in ((("us2y", "미 2년물"), ("us10y", "미 10년물"), ("us30y", "미 30년물")),
@@ -362,7 +387,12 @@ for row in ((("us2y", "미 2년물"), ("us10y", "미 10년물"), ("us30y", "미 
                 else:
                     snap = _snaps[key]
                     asof = fmt_asof(snap)
-                rate_card(f"bd_{key}", f"{name} · {asof}", snap)
+                spark = _rate_intra.get(key) if _rate_intra else None
+                session = session_bounds(spark, "fut") if _rate_period == "1일" and spark is not None and len(spark) else None
+                # 실질금리·BEI 카드 값은 재무부 종가 → 1일 기준선도 그 종가 (장중 선은 CNBC TIPS 시세)
+                base = snap["last"] if key in ("real", "bei") else None
+                rate_card(f"bd_{key}", f"{name} · {asof}", snap, RATE_CHART_DAYS[_rate_period], spark=spark,
+                          session=session, base=base)
             except Exception:
                 st.metric(name, "N/A", help="데이터 수집 실패", border=True)
 _events = _bond_events()
@@ -370,6 +400,7 @@ if _events:
     st.markdown(f"**📅 2주 안 채권 이벤트** · {_events}",
                 help="국채 입찰: TreasuryDirect 예정 공고 · 미국 지표: FRED 발표 일정 · 금통위: 한국은행")
 st.caption("금리 카드: 재무부 종가 + CNBC 실시간 (시각만 = 실시간) · 실질금리·BEI는 재무부 종가 · "
+           "차트 1일·1주 = CNBC 장중 (미 동부 18시 세션, 실질금리·BEI 선은 CNBC TIPS 10년 시세라 재무부 값과 수 bp 다를 수 있음) · "
            "막대 = 1년 최저\\~최고 중 현재 위치 · 기간 변화는 bp")
 
 

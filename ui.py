@@ -946,20 +946,31 @@ def render_release_insights(items: list[dict], previous: int = 5) -> None:
                "장 마감(한국 다음 날 아침) 반응을 한 줄 덧붙임 · 투자 판단의 근거가 아닌 참고용")
 
 
-def rate_card(card_key: str, title: str, snap: dict, days: int = 90) -> None:
+def rate_card(card_key: str, title: str, snap: dict, days: int = 90, spark: pd.Series | None = None,
+              session: tuple | None = None, base: float | None = None) -> None:
     """금리 카드 (채권 화면 요약 줄): 수준·전일 대비 bp, 1년 범위 막대·기간 변화(bp), 미니 차트.
-    snap: last·chg·series·kind(rate|spread) + card_context 결과."""
+    snap: last·chg·series·kind(rate|spread) + card_context 결과.
+    spark: 차트 기간 1일·1주의 장중 시계열 (없으면 일봉 최근 days일), session: 1일의 (시작, 끝) → 가로축 고정,
+    base: 1일 차트의 기준선 (기본 = 전일 종가)."""
     s, chg = snap["series"], snap["chg"]
     bp = round(chg * 100, 1) + 0.0
     value = f"{snap['last']:+.2f}%p" if snap["kind"] == "spread" else f"{snap['last']:.2f}%"
     with st.container(border=True, key=card_key):
         st.metric(title, value, f"{bp:+.1f}bp" if bp else "0.0bp",
                   delta_color="red" if bp > 0 else "blue" if bp < 0 else "gray", delta_arrow="auto" if bp else "off",
-                  help="1년 범위 막대: 최근 1년 최저~최고 중 현재 위치 · 기간 변화는 bp · 미니 차트는 최근 3개월")
+                  help="1년 범위 막대: 최근 1년 최저~최고 중 현재 위치 · 기간 변화는 bp · 미니 차트는 선택한 차트 기간")
         st.html(context_html(snap))
-        spark = s[s.index >= pd.Timestamp.now() - pd.Timedelta(days=days)]
+        intraday = spark is not None
+        if not intraday:
+            spark = s[s.index >= pd.Timestamp.now() - pd.Timedelta(days=days)]
         if len(spark) > 1:
-            show_chart(mini_chart(spark, spark.iloc[-1] >= spark.iloc[0], days, height=80))
+            if intraday and session:  # 1일: 세션 고정 축 + 전일 종가 점선
+                ref = snap["last"] - chg if base is None else base
+                show_chart(session_chart(spark, spark.iloc[-1] >= ref, *session, base=ref, height=80))
+            else:
+                show_chart(mini_chart(spark, spark.iloc[-1] >= spark.iloc[0], days, height=80))
+        elif intraday:
+            st.caption("장중 데이터 없음")
     if snap["z"] == snap["z"] and abs(snap["z"]) >= Z_ALERT:
         st.html(f"<style>.st-key-{card_key} {{ border-color:#f0a35a !important; }}</style>")
 
