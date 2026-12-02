@@ -15,11 +15,12 @@ import config
 from data.fred import get_fred_series
 
 _HEADERS = {"User-Agent": "Mozilla/5.0"}
-TREASURY_CSV = (
-    "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
-    "daily-treasury-rates.csv/{year}/all?type={kind}&page&_format=csv"
-)
+# 2026-12 재무부 사이트 개편: 예전 'daily-treasury-rates.csv/{연}/all?type=…' 주소는 404 →
+# 연도별 보관 CSV(컬럼은 예전과 같음, 당일 발표분까지 들어 있음). 서버에는 최근 3년(2024~)만 있어 지난 연도는 디스크 캐시로
+TREASURY_CSV = ("https://home.treasury.gov/resource-center/data-chart-center/interest-rates/"
+                "daily-treasury-rate-archives/{base}-{year}.csv")
 NOMINAL, REAL = "daily_treasury_yield_curve", "daily_treasury_real_yield_curve"  # 명목 / 실질(TIPS)
+_ARCHIVE = {NOMINAL: "par-yield-curve-rates", REAL: "par-real-yield-curve-rates"}
 CNBC_QUOTE = (
     "https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol"
     "?symbols={symbols}&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json&events=0"
@@ -42,7 +43,9 @@ def _treasury_year(year: int, kind: str = NOMINAL) -> pd.DataFrame:
     path = config.CACHE_DIR / (f"treasury_{year}.pkl" if kind == NOMINAL else f"treasury_real_{year}.pkl")
     if year < date.today().year and path.exists():
         return pd.read_pickle(path)
-    r = requests.get(TREASURY_CSV.format(year=year, kind=kind), headers=_HEADERS, timeout=15)
+    r = requests.get(TREASURY_CSV.format(base=_ARCHIVE[kind], year=year), headers=_HEADERS, timeout=15)
+    if r.status_code == 404 and year < date.today().year:  # 서버에서 내려간 옛 연도 + 캐시 없음 → 그 해만 비움
+        return pd.DataFrame(index=pd.DatetimeIndex([], name="Date"))
     r.raise_for_status()
     df = pd.read_csv(io.StringIO(r.text))
     df.index = pd.to_datetime(df.pop("Date"), format="%m/%d/%Y")
