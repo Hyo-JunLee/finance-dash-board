@@ -39,6 +39,14 @@ SUMMARY_ITEMS = {
     "gold":   ("금",            "yahoo", "GC=F",    "usd"),
     "btc":    ("비트코인",       "yahoo", "BTC-USD", "usd"),
 }
+# 아시아 세션 탭 전용 (SUMMARY_ITEMS와 분리 → 이례적 변동 알림·일별 수집 대상은 그대로)
+ASIA_ITEMS = {
+    "nikkei": ("니케이225",  "yahoo", "^N225", "index"),
+    "twii":   ("대만 가권",   "yahoo", "^TWII", "index"),
+    "hsi":    ("항셍",       "yahoo", "^HSI",  "index"),
+    "usdjpy": ("달러/엔",     "yahoo", "JPY=X", "fx"),
+}
+ALL_ITEMS = {**SUMMARY_ITEMS, **ASIA_ITEMS}
 
 
 @st.cache_data(ttl=config.TTL_PRICE, show_spinner=False)
@@ -106,9 +114,10 @@ CLOSE_TIMES = {
     "us30y": ("15:30", "America/New_York"),
     "us2s10s": ("15:30", "America/New_York"), "kr3y": ("15:30", "Asia/Seoul"),
     "vix": ("16:15", "America/New_York"),
+    "nikkei": ("15:30", "Asia/Tokyo"), "twii": ("13:30", "Asia/Taipei"), "hsi": ("16:00", "Asia/Hong_Kong"),
 }
 # 24시간·선물(환율·비트코인·WTI·금)은 정해진 마감이 없어 '마지막 체결 시각'을 쓴다
-SESSIONLESS = {"KRW=X", "BTC-USD", "CL=F", "GC=F", "DX-Y.NYB", "ES=F", "NQ=F"}
+SESSIONLESS = {"KRW=X", "JPY=X", "BTC-USD", "CL=F", "GC=F", "DX-Y.NYB", "ES=F", "NQ=F"}
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -129,7 +138,7 @@ def get_intraday_last(symbols: tuple[str, ...]) -> dict[str, tuple[float, pd.Tim
 
 def _with_live(s: pd.Series, symbol: str) -> pd.Series:
     """장중이면 마지막 값을 1분봉 최신값으로 바꾸고 인덱스에 시각(KST)을 넣는다."""
-    yahoo_syms = tuple(v[2] for v in SUMMARY_ITEMS.values() if v[1] == "yahoo")
+    yahoo_syms = tuple(v[2] for v in ALL_ITEMS.values() if v[1] == "yahoo")
     try:
         live = get_intraday_last(yahoo_syms).get(symbol)
     except Exception:
@@ -146,13 +155,39 @@ def _with_live(s: pd.Series, symbol: str) -> pd.Series:
     return pd.concat([base, pd.Series([value], index=[label])])
 
 
+ASIA_INDEX_TZ = {"^N225": "Asia/Tokyo", "^TWII": "Asia/Taipei", "^HSI": "Asia/Hong_Kong"}
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _recent_closes(symbol: str) -> pd.Series:
+    """최근 5거래일 5분봉의 현지 날짜별 마지막 값 (자정 인덱스)."""
+    df = download_closes([symbol], period="5d", interval="5m", auto_adjust=False)
+    s = (df[symbol] if not isinstance(df, pd.Series) else df).dropna()
+    local = s.index.tz_convert(ASIA_INDEX_TZ[symbol])
+    return s.groupby(pd.DatetimeIndex(local.date)).last()
+
+
+def fill_daily_gaps(s: pd.Series, symbol: str) -> pd.Series:
+    """Yahoo 아시아 지수 일봉이 하루씩 빠지는 경우(2026-12-01 니케이·대만·항셍)가 있어 분봉 종가로 채운다.
+    일봉에 없는 날짜만 더한다 (오늘 장중 값은 _with_live가 따로 붙임)."""
+    try:
+        recent = _recent_closes(symbol)
+    except Exception:
+        return s
+    today = pd.Timestamp.now(tz=ASIA_INDEX_TZ[symbol]).tz_localize(None).normalize()
+    add = recent[(~recent.index.isin(s.index)) & (recent.index < today) & (recent.index > s.index[0])]
+    return pd.concat([s, add]).sort_index() if len(add) else s
+
+
 def get_snapshot(key: str) -> dict | None:
     """카드 하나에 필요한 값: 최신값, 전일 대비, 기준일, 시계열."""
-    label, source, symbol, kind = SUMMARY_ITEMS[key]
+    label, source, symbol, kind = ALL_ITEMS[key]
     try:
         s = get_price_series(source, symbol)
     except Exception:
         return None
+    if symbol in ASIA_INDEX_TZ and len(s):
+        s = fill_daily_gaps(s, symbol)
     if source == "yahoo" and len(s):
         s = _with_live(s, symbol)
     elif source == "naver" and len(s):
@@ -221,6 +256,8 @@ def card_context(s: pd.Series, kind: str, chg: float) -> dict:
 
 
 KR_SESSION = ("kospi", "kosdaq", "kospi200")          # 평일 09:00~15:30 KST
+# 아시아 지수 정규장 (한국 시각, 점심 휴장 포함 구간): 니케이 09:00~15:30, 대만 10:00~14:30, 항셍 10:30~17:10(종가 동시호가)
+ASIA_SESSION = {"nikkei": ("09:00", "15:30"), "twii": ("10:00", "14:30"), "hsi": ("10:30", "17:10")}
 CME_FUTURES = {"ES=F", "NQ=F", "CL=F", "GC=F", "DX-Y.NYB"}  # 일~금 18:00~17:00 ET (매일 17~18시 휴장)
 
 
@@ -231,6 +268,9 @@ def session_open(key: str, symbol: str, now: pd.Timestamp | None = None) -> bool
     if key in KR_SESSION:
         hm = now.hour * 60 + now.minute
         return now.weekday() < 5 and 9 * 60 <= hm < 15 * 60 + 30
+    if key in ASIA_SESSION:
+        a, b = ASIA_SESSION[key]
+        return now.weekday() < 5 and a <= f"{now:%H:%M}" < b
     if symbol in CME_FUTURES:
         ny = now.tz_localize("Asia/Seoul").tz_convert("America/New_York")
         wd, h = ny.weekday(), ny.hour

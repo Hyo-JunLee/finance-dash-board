@@ -9,7 +9,7 @@ from data import watchlist as wl
 from data.telegram import load_summary
 from data.earnings import KST_HINT, upcoming
 from data.hyperliquid import is_weekend
-from data.intraday import session_bounds, us_intraday
+from data.intraday import cnbc_intraday, session_bounds, us_intraday
 from data.market import SUMMARY_ITEMS, card_context, fmt_asof, get_snapshot
 from ui import (CONTEXT_CSS, DOWN_COLOR, UP_COLOR, Z_ALERT, expiry_line, index_card, line_chart, render_hl_section,
                 render_us_brief,
@@ -67,6 +67,17 @@ def _index_cards() -> None:
             return None
         return _intra.get(ticker, pd.Series(dtype=float))
 
+    RATE_CNBC = {"us2y": "US2Y", "us10y": "US10Y"}
+
+    def _rate_intraday(key: str):
+        """금리 카드: 1일·1주면 CNBC 장중 (못 받으면 빈 Series), 아니면 None(일봉)."""
+        if idx_period not in ("1일", "1주"):
+            return None
+        try:
+            return cnbc_intraday(RATE_CNBC[key], idx_period)
+        except Exception:
+            return pd.Series(dtype=float)
+
     def _session(ticker: str, market: str):
         """차트 기간 1일이면 그 세션의 장 시작·마감 (한국 시각) → 가로축 고정."""
         return session_bounds(_intra.get(ticker), market) if idx_period == "1일" else None
@@ -86,8 +97,9 @@ def _index_cards() -> None:
                     **card_context(s, "index", last - prev)}
             index_card(f"idx_{t.strip('^')}", f"{'🟢 ' if live else ''}{name} · {fmt_asof(snap)}", snap,
                        INDEX_CHART_DAYS[idx_period], spark=_intraday(t), session=_session(t, "us"))
-    st.markdown("**미국 지수 선물** · 거의 24시간 거래 (한국 낮 시간에 보는 오늘 밤 미국장 분위기)")
-    for col, key in zip(st.columns(len(gm.INDICES)), ("es", "nq")):
+    st.markdown("**미국 지수 선물 · 국채 금리** · 거의 24시간 거래 (한국 낮 시간에 보는 오늘 밤 미국장 분위기) · "
+                "2년물 = 연준 기대, 10년물 = 성장·할인율")
+    for col, key in zip(st.columns(len(gm.INDICES)), ("es", "nq", "us2y", "us10y")):
         snap = get_snapshot(key)
         with col:
             if snap is None:
@@ -95,9 +107,12 @@ def _index_cards() -> None:
                 continue
             live = snap["asof_kind"] == "live"
             index_card(f"fut_{key}", f"{'🟢 ' if live else ''}{snap['label']} · {fmt_asof(snap)}", snap,
-                       INDEX_CHART_DAYS[idx_period], spark=_intraday(SUMMARY_ITEMS[key][2]),
-                       session=_session(SUMMARY_ITEMS[key][2], "fut"))
+                       INDEX_CHART_DAYS[idx_period], spark=_rate_intraday(key) if key in RATE_CNBC else
+                       _intraday(SUMMARY_ITEMS[key][2]),
+                       session=(session_bounds(_rate_intraday(key), "fut") if key in RATE_CNBC and idx_period == "1일"
+                                else None if key in RATE_CNBC else _session(SUMMARY_ITEMS[key][2], "fut")))
     st.caption("기준 시각은 한국 시간 · 🟢 장중은 최신 체결 시각(Yahoo, 최대 15분 지연), '종가'는 뉴욕 정규장 마감 · "
+               "금리: CNBC 실시간(전일 대비 bp), 마감 후엔 재무부 종가 · "
                "선물 '마지막 체결'은 거래가 멈춘 시각(주말·휴장·일일 정산 시간) · "
                f"막대 = 1년 최저\\~최고 중 현재 위치 · ⚡ = 평소 하루 변동의 {Z_ALERT:.0f}배 이상")
 

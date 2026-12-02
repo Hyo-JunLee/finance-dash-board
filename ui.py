@@ -702,7 +702,9 @@ def index_card(card_key: str, title: str, snap: dict, days: int, spark: pd.Serie
         periods["1년"] = (float(s.iloc[-1]) / float(base.iloc[-1]) - 1) * 100
     chg = snap["chg"]
     with st.container(border=True, key=card_key):
-        st.metric(title, f"{snap['last']:,.2f}", f"{chg:+,.2f} ({snap['pct']:+.2f}%)",
+        rate = snap.get("kind") == "rate"  # 금리 카드: 값은 %, 변화는 bp
+        st.metric(title, f"{snap['last']:.3f}%" if rate else f"{snap['last']:,.2f}",
+                  f"{chg * 100:+.1f}bp" if rate else f"{chg:+,.2f} ({snap['pct']:+.2f}%)",
                   delta_color="red" if chg > 0 else "blue" if chg < 0 else "gray",
                   help="1년 범위 막대: 최근 1년 최저\\~최고 중 현재 위치 · 기간 변화는 % · 미니 차트 색은 선택한 기간 동안의 방향")
         st.html(context_html({**snap, "periods": periods}))
