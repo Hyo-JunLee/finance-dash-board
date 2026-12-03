@@ -38,15 +38,19 @@ SUMMARY_ITEMS = {
     "wti":    ("WTI",          "yahoo", "CL=F",    "usd"),
     "gold":   ("금",            "yahoo", "GC=F",    "usd"),
     "btc":    ("비트코인",       "yahoo", "BTC-USD", "usd"),
+    "usdjpy": ("달러/엔",       "yahoo", "JPY=X",   "fx"),      # 이례적 변동 알림·일별 수집 대상 (2026-12-03 추가)
 }
 # 아시아 세션 탭 전용 (SUMMARY_ITEMS와 분리 → 이례적 변동 알림·일별 수집 대상은 그대로)
 ASIA_ITEMS = {
     "nikkei": ("니케이225",  "yahoo", "^N225", "index"),
     "twii":   ("대만 가권",   "yahoo", "^TWII", "index"),
     "hsi":    ("항셍",       "yahoo", "^HSI",  "index"),
-    "usdjpy": ("달러/엔",     "yahoo", "JPY=X", "fx"),
 }
-ALL_ITEMS = {**SUMMARY_ITEMS, **ASIA_ITEMS}
+# 오늘의 시황 환율 줄 전용 (알림·수집 대상 아님): 달러 강세가 원화만의 문제인지 엔·유로와 비교
+FX_ITEMS = {
+    "usdeur": ("달러/유로", "yahoo", "EUR=X", "fx"),  # 1달러당 유로 → 오르면 달러 강세 (원/달러·달러/엔과 같은 방향)
+}
+ALL_ITEMS = {**SUMMARY_ITEMS, **ASIA_ITEMS, **FX_ITEMS}
 
 
 @st.cache_data(ttl=config.TTL_PRICE, show_spinner=False)
@@ -117,7 +121,7 @@ CLOSE_TIMES = {
     "nikkei": ("15:30", "Asia/Tokyo"), "twii": ("13:30", "Asia/Taipei"), "hsi": ("16:00", "Asia/Hong_Kong"),
 }
 # 24시간·선물(환율·비트코인·WTI·금)은 정해진 마감이 없어 '마지막 체결 시각'을 쓴다
-SESSIONLESS = {"KRW=X", "JPY=X", "BTC-USD", "CL=F", "GC=F", "DX-Y.NYB", "ES=F", "NQ=F"}
+SESSIONLESS = {"KRW=X", "JPY=X", "EUR=X", "BTC-USD", "CL=F", "GC=F", "DX-Y.NYB", "ES=F", "NQ=F"}
 
 
 @st.cache_data(ttl=60, show_spinner=False)

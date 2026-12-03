@@ -20,6 +20,7 @@
 """
 import json
 import logging
+import re
 import sys
 import warnings
 from datetime import datetime
@@ -41,8 +42,18 @@ DASHBOARD_URL = config.DASHBOARD_URL  # 휴대폰에서 바로 열 주소 (.env,
 
 
 def send(text: str, chat_id: str | None = None) -> None:
-    r = requests.post(f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/sendMessage", timeout=15,
-                      data={"chat_id": chat_id or config.TELEGRAM_CHAT_ID, "text": text, "disable_web_page_preview": "true"})
+    """텔레그램 전송. '<b>'로 시작하는 글은 HTML 서식(첫 줄 굵게)으로 보냄 — 만드는 쪽에서 나머지 글자는 html.escape.
+    서식 오류(400)면 태그를 지운 일반 글로 한 번 더 보냄."""
+    data = {"chat_id": chat_id or config.TELEGRAM_CHAT_ID, "text": text, "disable_web_page_preview": "true"}
+    if text.startswith("<b>"):
+        data["parse_mode"] = "HTML"
+    url = f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/sendMessage"
+    r = requests.post(url, timeout=15, data=data)
+    if r.status_code == 400 and "parse_mode" in data:
+        import html
+        data.pop("parse_mode")
+        data["text"] = html.unescape(re.sub(r"</?b>", "", text))
+        r = requests.post(url, timeout=15, data=data)
     r.raise_for_status()
 
 

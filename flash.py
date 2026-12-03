@@ -1,6 +1,6 @@
 """⚡ 발표 속보 (data/release_flash.py) — launchd로 1분마다 실행 (scripts/install_flash.sh).
 
-발표 시간대(미 동부 평일 08:25~12:30)가 아니면 바로 끝낸다. 텔레그램 설정이 없으면 보내지 않는다.
+발표 시간대(미 동부 평일 08:10~12:30)가 아니면 바로 끝낸다. 텔레그램 설정이 없으면 보내지 않는다.
   python flash.py           # 점검 후 보냄
   python flash.py --dry     # 보내지 않고 출력만 (상태 저장 안 함)
 """

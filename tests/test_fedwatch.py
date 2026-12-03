@@ -25,3 +25,27 @@ def test_meeting_probs_solves_post_rate_when_next_month_has_meeting():
     rates = {(2026, 11): 3.88, (2026, 12): 4.055, (2027, 1): 4.2}
     out = meeting_probs(rates, [date(2026, 12, 9), date(2027, 1, 27)], date(2026, 11, 28))
     assert abs(out[0]["후"] - (4.055 * 31 - 3.88 * 9) / 22) < 1e-9
+
+
+def test_meeting_in_current_month_uses_spot_effr():
+    # 12/3: 12/9 회의 전인데 12월물 평균 4.075 (회의 뒤 인상분 포함) → 회의 전 금리는 지금 실효금리 3.89
+    rates = {(2026, 12): 4.075, (2027, 1): 4.175, (2027, 2): 4.345}
+    meetings = [date(2026, 12, 9), date(2027, 1, 27)]
+    old = meeting_probs(rates, meetings, date(2026, 12, 3))
+    assert round(old[0]["변화bp"]) == 0                                   # spot 없으면 12월 회의가 '동결'로 잘못 나옴
+    new = meeting_probs(rates, meetings, date(2026, 12, 3), spot=3.89)
+    assert abs(new[0]["전"] - 3.89) < 1e-9 and abs(new[0]["후"] - (4.075 * 31 - 3.89 * 9) / 22) < 1e-9
+    assert new[0]["인상"] > 0.9 and new[1]["누적bp"] > new[0]["누적bp"]
+
+
+def test_after_meeting_in_current_month_next_uses_spot():
+    # 12/20: 12월 회의는 지남 → 1월 회의 전 금리 = 지금 실효금리 (12월 평균은 회의 전후가 섞임)
+    rates = {(2026, 12): 4.0, (2027, 1): 4.1, (2027, 2): 4.15}
+    out = meeting_probs(rates, [date(2026, 12, 9), date(2027, 1, 27)], date(2026, 12, 20), spot=4.12)
+    assert out[0]["날짜"] == date(2027, 1, 27) and abs(out[0]["전"] - 4.12) < 1e-9
+
+
+def test_second_meeting_chains_from_first_when_first_is_this_month():
+    rates = {(2026, 12): 4.075, (2027, 1): 4.175, (2027, 2): 4.345}
+    out = meeting_probs(rates, [date(2026, 12, 9), date(2027, 1, 27)], date(2026, 12, 3), spot=3.89)
+    assert abs(out[1]["전"] - out[0]["후"]) < 1e-9

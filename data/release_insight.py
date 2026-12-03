@@ -11,6 +11,7 @@
 """
 import json
 import re
+from html import escape as esc
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -52,20 +53,25 @@ SYSTEM = """너는 미국 매크로·채권 이코노미스트다. 방금 발표
 - 숫자는 입력에 있는 숫자만 쓴다. 새 숫자를 계산하거나 지어내지 않는다(반올림 표기는 입력 그대로).
 - 좋고 나쁨이 아니라 '물가·고용·성장 추세에 어떤 신호인지'와 '연준 정책·금리에 어떤 방향인지'를 말한다.
 - 시장 반응이 숫자의 직관과 반대면(예: 예상보다 높은 물가에 금리 하락) 그 점을 짚는다. 단정하지 말고 "~로 해석됨" 정도로.
-- 각 항목은 1~2문장, 군더더기 없이.
+- 각 항목은 2~3문장 이내, 군더더기 없이.
+- 발표 숫자(실제치·예상·이전)는 바로 앞 '발표 속보' 메시지에 이미 있으므로 그대로 다시 나열하지 않는다.
+  추세를 말할 때만 필요한 숫자를 쓴다.
+- 날짜·기간은 "10월", "최근 두 달"처럼 쓴다 ("26.10" 같은 표기 금지).
+- "~을 점검할 필요가 있음", "~에 주목할 필요가 있음" 같은 정해진 마무리 문장을 쓰지 않는다. 다음에 볼 것은 이름만 짧게.
 
 항목
-- headline: 한 줄 요약 (예: "근원 PCE 예상 상회, 금리 소폭 상승 반응")
-- result: 결과 — 핵심 숫자와 예상 대비
+- headline: 결론 한 줄. 지표 이름은 제목에 이미 있으니 쓰지 말고, 무슨 신호인지 → 시장이 어떻게 받았는지.
+  (예: "노동수요 다시 강해짐 → 인하 기대 후퇴, 금리↑ 달러↑ 주식↓")
 - meaning: 의미 — 추세(최근 몇 달 흐름, 근원 vs 헤드라인)에서 어떤 신호인지
-- fed: 연준·금리 함의 — 인하/동결 기대와 2년물·10년물 방향
+- fed: 연준·금리 함의 — 인하/동결/인상 기대와 2년물·10년물 방향. 입력에 'FOMC 회의별 확률 변화'가 있으면
+  그 숫자(예: "1월 인상 확률 67% → 70%")를 근거로 쓴다. 변화가 0~2%p면 "확률은 거의 그대로"처럼 짧게
 - market: 시장 반응·다음 확인 — 발표 후 30분 금리·달러·선물 움직임과 다음에 볼 지표/일정"""
 SCHEMA = {
     "type": "object",
-    "properties": {k: {"type": "string"} for k in ("headline", "result", "meaning", "fed", "market")},
-    "required": ["headline", "result", "meaning", "fed", "market"], "additionalProperties": False,
+    "properties": {k: {"type": "string"} for k in ("headline", "meaning", "fed", "market")},
+    "required": ["headline", "meaning", "fed", "market"], "additionalProperties": False,
 }
-SECTIONS = (("result", "결과"), ("meaning", "의미"), ("fed", "연준·금리"), ("market", "시장 반응·다음"))
+SECTIONS = (("meaning", "의미"), ("fed", "연준·금리"), ("market", "시장 반응·다음"))
 
 
 # ── 1) 발표 묶음 찾기 ──────────────────────────────────
@@ -148,7 +154,16 @@ def market_reaction(t: datetime, minutes: int = 30, until: datetime | None = Non
     return lines
 
 
-def build_facts(t: datetime, rows: list[dict], reaction: list[str]) -> str:
+def fed_reaction(t: datetime, after: datetime) -> list[str]:
+    """FedWatch 방식 FOMC 확률 변화 (발표 5분 전 → after). 못 구하면 빈 목록 (해석은 그대로 진행)."""
+    try:
+        from data.fedwatch import reaction_lines
+        return reaction_lines(t, after)
+    except Exception:
+        return []
+
+
+def build_facts(t: datetime, rows: list[dict], reaction: list[str], fed: list[str] | None = None) -> str:
     kst = t.astimezone(ZoneInfo("Asia/Seoul"))
     lines = [f"발표 시각: 미 동부 {t:%Y-%m-%d %H:%M} (한국 {kst:%m/%d %H:%M})", "", "이번 발표 (지표 | 실제 | 예상 | 이전):"]
     lines += [f"- {r['eventName'].strip()} | {_clean(r.get('actual'))} | {_clean(r.get('consensus'))} | "
@@ -157,6 +172,8 @@ def build_facts(t: datetime, rows: list[dict], reaction: list[str]) -> str:
     if ctx:
         lines += ["", "FRED 최근 추이 (최근 6개, 이번 발표분이 이미 반영됐을 수 있음):"] + ctx
     lines += ["", "발표 전후 30분 시장 반응 (발표 5분 전 → 30분 뒤):"] + (reaction or ["- (자료 없음)"])
+    if fed:
+        lines += ["", "FOMC 회의별 확률 변화 (연방기금금리 선물, FedWatch 방식, 발표 5분 전 → 30분 뒤 · 지연 시세):"] + fed
     try:  # 정책금리 맥락
         from data.fred import fetch_series
         upper = fetch_series("DFEDTARU").dropna().iloc[-1]
@@ -209,7 +226,8 @@ CLOSE_SYSTEM = """너는 미국 매크로·채권 이코노미스트다. 오늘 
 
 규칙
 - 한국어. 모든 문장은 "~음.", "~함.", "~임.", "~됨." 처럼 명사형으로 끝낸다. 경어체 금지.
-- 숫자는 입력에 있는 숫자만 쓴다.
+- 숫자는 입력에 있는 숫자만 쓴다. 변화 수치는 메시지 위쪽 표에 이미 있으므로 되도록 반복하지 말고 해석에 집중한다.
+- 'FOMC 회의별 확률'이 있으면 30분 뒤보다 기대가 더 움직였는지 되돌렸는지 한마디 덧붙인다.
 - 30분 반응보다 커졌는지(확대), 되돌렸는지(반납), 방향이 바뀌었는지를 금리(2년물·10년물) 중심으로 말하고,
   지표 외 다른 재료가 섞였을 수 있으면 단정하지 않는다("~로 보임")."""
 CLOSE_SCHEMA = {"type": "object", "properties": {"close": {"type": "string"}}, "required": ["close"],
@@ -239,6 +257,9 @@ def add_close(ins: dict, send=None, log=None, channel=None) -> dict:
     thirty = ins["facts"].split("발표 전후 30분 시장 반응")[-1].split("참고:")[0].strip()
     facts = (f"발표: {ins['when_kst']} (KST) · {ins['headline']}\n\n발표 후 30분 반응 {thirty}\n\n"
              "발표 5분 전 → 장 마감(미 동부 16:00) 반응:\n" + "\n".join(lines))
+    fed = fed_reaction(t, close)
+    if fed:
+        facts += "\n\nFOMC 회의별 확률 (발표 5분 전 → 장 마감):\n" + "\n".join(fed)
     text = interpret_close(facts)
     ins = {**ins, "close": {"text": text, "lines": lines, "facts": facts}}
     STORE.write_text(json.dumps([ins if x["slot"] == ins["slot"] else x for x in load()], ensure_ascii=False, indent=1))
@@ -257,9 +278,38 @@ def add_close(ins: dict, send=None, log=None, channel=None) -> dict:
     return ins
 
 
+def indicator_names(ins: dict) -> str:
+    """해석 대상 지표의 한글 이름 (헤드라인 지표 순서, 중복 제거). 예: 'JOLTS 구인건수·ISM 제조업 PMI'."""
+    from data.release_flash import NAME_KO
+    names = {e.strip().lower() for e in ins.get("events", [])} & TRIGGERS
+    ko = list(dict.fromkeys(NAME_KO[n] for n in NAME_KO if n in names))
+    return "·".join(ko) or "주요 지표"
+
+
+_MOVE = re.compile(r"^- (.+?): .*?→ ([\d,.]+%?) \(([+-]?[\d.]+(?:bp|%))\)")
+
+
+def _moves(lines) -> dict[str, tuple[str, str]]:
+    """'- 미 2년물: 4.795% → 4.847% (+5.2bp)' 줄들 → {이름: (변화, 끝 값)}."""
+    out = {}
+    for ln in lines:
+        m = _MOVE.match(ln.strip())
+        if m:
+            out[m.group(1)] = (m.group(3), m.group(2))
+    return out
+
+
 def close_text(ins: dict) -> str:
-    return (f"🔔 {ins['when_kst']} 발표 · 장 마감 반응\n{ins['headline']}\n\n" + "\n".join(ins["close"]["lines"])
-            + f"\n\n{ins['close']['text']}")
+    """장 마감 반응: 발표 30분 뒤 변화 → 장 마감 변화를 한 줄씩, 그 아래 해석."""
+    thirty = _moves(ins["facts"].split("발표 전후 30분 시장 반응")[-1].split("참고:")[0].splitlines())
+    close = _moves(ins["close"]["lines"])
+    rows = []
+    for name, (chg, level) in close.items():
+        first = thirty.get(name, ("", ""))[0]
+        lvl = f" ({level})" if level.endswith("%") and "bp" in chg else ""
+        rows.append(f"{name} {first + ' → ' if first else ''}{chg}{lvl}")
+    head = f"<b>장 마감 · {esc(indicator_names(ins))}</b>\n발표 30분 뒤 → 장 마감"  # 첫 줄 굵게 (HTML)
+    return head + "\n" + esc("\n".join(rows)) + f"\n\n{esc(ins['close']['text'])}"
 
 
 def load() -> list[dict]:
@@ -270,8 +320,9 @@ def load() -> list[dict]:
 
 
 def telegram_text(ins: dict) -> str:
+    """첫 줄 = 지표 이름 굵게 (HTML), 그 아래 한 줄 요약·항목."""
     body = "\n".join(f"• {lab}: {ins[k]}" for k, lab in SECTIONS if ins.get(k))
-    return f"🧠 {ins['when_kst']} 발표 해석 (KST)\n{ins['headline']}\n\n{body}"
+    return f"<b>{esc(indicator_names(ins))}</b>\n{esc(ins['headline'])}\n\n{esc(body)}"
 
 
 def check_and_run(now: datetime | None = None, send=None, log=None, channel=None) -> list[dict]:
@@ -291,7 +342,7 @@ def check_and_run(now: datetime | None = None, send=None, log=None, channel=None
                 continue
             if now < t + MAX_WAIT and pending(group):  # 한 지표만으로 해석하고 끝내지 않게
                 continue
-            facts = build_facts(t, group, market_reaction(t))
+            facts = build_facts(t, group, market_reaction(t), fed_reaction(t, t + WAIT))
             data, meta = interpret(facts)
             kst = t.astimezone(ZoneInfo("Asia/Seoul"))
             ins = {"slot": key, "when_kst": f"{kst:%m/%d %H:%M}", "created": datetime.now(NY).isoformat(timespec="seconds"),

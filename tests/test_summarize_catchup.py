@@ -50,3 +50,22 @@ def test_company_news_post_filter():
 
 def test_clean_tickers():
     assert sm.clean_tickers([" nvda", "BRK.B", "NVDA", "오픈AI", "9988.HK", "A", "B", "C"]) == ["NVDA", "BRK-B", "A", "B"]
+
+
+def test_run_claude_rejects_placeholder(monkeypatch):
+    # 2026-12-03: 형식만 맞춘 'placeholder' 결과가 직전 바이사이드 요약을 덮어씀 → 실패로 처리해야 함
+    import json
+    import subprocess
+
+    import pytest
+
+    import summarize
+
+    def fake_run(out):
+        return lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=json.dumps(out), stderr="")
+    monkeypatch.setattr(summarize.subprocess, "run", fake_run({"structured_output": {"headline": "placeholder", "views": []}}))
+    with pytest.raises(RuntimeError):
+        summarize.run_claude("s", {}, "t", "i")
+    ok = {"structured_output": {"headline": "연준 긴축이 텀 프리미엄을 키우는 국면", "views": []}}
+    monkeypatch.setattr(summarize.subprocess, "run", fake_run(ok))
+    assert summarize.run_claude("s", {}, "t", "i")[0]["headline"].startswith("연준")

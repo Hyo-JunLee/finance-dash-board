@@ -1,13 +1,14 @@
 """⚡ 발표 속보: 중요 지표 실제치가 나오면 AI 없이 숫자만 바로 텔레그램(개인 + 내 채널)으로 보낸다.
 
 - 대상: 🧠 발표 해석과 같은 중요 지표(data/release_insight.TRIGGERS) — CPI·PCE·고용·실업률·GDP·소매판매·PPI·JOLTS·ISM
-  + 시간당 임금(전월비·전년비)
-- 실제치: Nasdaq 캘린더 + BLS 직접(data/bls.py, CPI·PPI·고용·JOLTS는 발표 1~2분 안)
+  + 시간당 임금(전월비·전년비) · ADP 민간 고용 · S&P 서비스업 PMI
+- 실제치: Nasdaq 캘린더 + 원 발표처 직접(BLS·BEA·Census·ISM·ADP, data/consensus.fetch_day)
 - 같은 행은 한 번만 (.cache/release_flash_state.json). 같은 시각 지표가 따로 나오면(ISM만 늦게 등) 나온 것부터 보냄
 - 발표 후 STALE(60분)이 지난 행은 보내지 않음 (맥이 잠들었다 깬 뒤 옛 속보가 몰려가지 않게)
 - 30분 뒤 🧠 발표 해석은 그대로 따로 나감
 실행: flash.py (launchd 1분 간격, 발표 시간대에만 실제 점검)
 """
+import html
 import json
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -25,17 +26,19 @@ NAME_KO = {
     "ism manufacturing pmi": "ISM 제조업 PMI", "ism non-manufacturing pmi": "ISM 서비스업 PMI",
     "ism services pmi": "ISM 서비스업 PMI",
     "average hourly earnings": "시간당 임금 (전월비)", "average hourly earnings (yoy)": "시간당 임금 (전년비)",
+    "adp nonfarm employment change": "ADP 민간 고용", "s&p global services pmi": "S&P 서비스업 PMI",
 }
-# 🧠 해석 대상(TRIGGERS) 외에 속보에만 더하는 지표 (고용 보고서의 임금)
-EXTRA = {"average hourly earnings", "average hourly earnings (yoy)"}
+# 🧠 해석 대상(TRIGGERS) 외에 속보에만 더하는 지표: 고용 보고서의 임금, ADP 민간 고용(08:15 ET), S&P 서비스업 PMI(09:45 ET)
+EXTRA = {"average hourly earnings", "average hourly earnings (yoy)", "adp nonfarm employment change",
+         "s&p global services pmi"}
 # 전월비·전년비가 같은 이름으로 두 줄 오는 지표 → 이전치 절댓값이 작은 쪽이 전월비
 DUAL = {"cpi", "core cpi", "ppi", "core ppi", "pce price index", "core pce price index", "retail sales"}
 
 
 def in_window(now: datetime) -> bool:
-    """미 동부 평일 08:25~12:30 (8:30·10:00 발표 + 늦게 올라오는 값 여유)."""
+    """미 동부 평일 08:10~12:30 (ADP 8:15 · 8:30 · S&P PMI 9:45 · 10:00 발표 + 늦게 올라오는 값 여유)."""
     t = now.astimezone(NY)
-    return t.weekday() < 5 and "08:25" <= f"{t:%H:%M}" < "12:30"
+    return t.weekday() < 5 and "08:10" <= f"{t:%H:%M}" < "12:30"
 
 
 def _blank(v) -> bool:
@@ -102,12 +105,13 @@ def check(now: datetime | None = None, send=None, channel=None, url: str = "", l
             lines.append(line(labels[id(r)], r))
             new.append(key)
         if lines:
-            msgs.append(f"⚡ 발표 속보 · {t.astimezone(KST):%m/%d %H:%M} KST\n" + "\n".join(lines))
+            msgs.append(f"<b>⚡ 발표 속보 · {t.astimezone(KST):%m/%d %H:%M} KST</b>\n"  # 첫 줄 굵게 (HTML)
+                        + "\n".join(html.escape(x) for x in lines))
     if not msgs:
         return []
     body = "\n\n".join(msgs)
     if send:
-        send(body + (f"\n\n📊 {url}" if url else ""))
+        send(body + (f"\n\n📊 {html.escape(url)}" if url else ""))
     if channel:
         channel(body)
     STATE.write_text(json.dumps(sorted(sent | set(new))[-300:], ensure_ascii=False))

@@ -1,4 +1,4 @@
-"""데이터 소스 상태 점검. 대시보드 '데이터 상태' 화면과 수집기 알림이 같이 쓴다.
+"""데이터 소스 상태 점검. 대시보드 '데이터 상태' 화면과 수집기 알림(맥 알림 + 텔레그램 개인 봇)이 같이 쓴다.
 
 지금까지의 장애는 대부분 에러 없이 '옛날 값'을 보여주는 형태였으므로(Yahoo 일봉 NaN, FRED 저장본 대체,
 iCloud로 멈춘 수집기) 성공 여부뿐 아니라 '마지막 데이터가 얼마나 오래됐는지'를 함께 본다.
@@ -253,16 +253,82 @@ def check_morning_brief(now: datetime | None = None):
     return _result(name, used, OK, f"{f['time']:%m/%d %H:%M}", f"FICC 정상: {f['title'][:40]}")
 
 
+def check_release_sources():
+    """발표 직후 실제치를 직접 받는 곳 (Nasdaq보다 빠르게): 접속 + 형식 확인.
+    BLS·BEA는 API 응답, ISM·ADP·Census는 지금 페이지에서 숫자가 실제로 읽히는지 (형식이 바뀌면 조용히 못 읽게 되므로)."""
+    import requests
+    from data import adp, bea, bls, census, ism
+    h, year = adp._H, date.today().year
+    probes = {
+        "BLS": lambda: bool(bls.fetch(["CES0000000001"], year).get("CES0000000001")),
+        "BEA": lambda: bool(bea._get("T20807", "M", year, config.BEA_API_KEY, tries=2)["data"]) if config.BEA_API_KEY else None,
+        "ISM": lambda: bool(ism.parse(requests.get(ism.NEWSROOM, headers=h, timeout=20).content.decode("utf-8", "ignore"))),
+        "ADP": lambda: bool(adp.parse(requests.get(adp.PAGE, headers=h, timeout=20).content.decode("utf-8", "ignore"))),
+        "Census": lambda: census.parse(requests.get(census.PAGE, headers=h, timeout=20).content.decode("utf-8", "ignore")) is not None,
+    }
+    ok, bad = [], []
+    for name, fn in probes.items():
+        try:
+            r = fn()
+            if r is None:
+                continue  # 키 없음 → 점검 안 함
+            (ok if r else bad).append(name if r else f"{name}(숫자 못 읽음 — 형식 변경?)")
+        except Exception as e:
+            bad.append(f"{name}({type(e).__name__})")
+    status = OK if not bad else WARN if len(bad) <= 2 else FAIL  # 발표 날이 아니면 Nasdaq 값으로 대신하므로 주의부터
+    return _result("지표 실제치 직접 수집", "⚡ 발표 속보·🧠 해석 (Nasdaq보다 빠른 실제치)", status,
+                   datetime.now().strftime("%m/%d %H:%M"),
+                   f"정상 {'·'.join(ok) or '-'}" + (f" · 문제 {', '.join(bad)}" if bad else ""))
+
+
+def check_fed_regional():
+    """지역 연은 6곳 연설 목록에서 총재 글이 잡히는지 (사이트 구조가 바뀌면 0건)."""
+    from data import fed_regional as fr
+    ok, bad = [], []
+    for bank, (url, _pat, _sur, ko) in fr.BANKS.items():
+        try:
+            n = len(fr.parse_list(bank, fr._get(url)))
+            (ok if n else bad).append(ko if n else f"{ko}(0건)")
+        except Exception as e:
+            bad.append(f"{ko}({type(e).__name__})")
+    status = OK if not bad else WARN if len(bad) <= 2 else FAIL
+    return _result("지역 연은 총재 연설", "🗣️ 연준 인사 발언", status, datetime.now().strftime("%m/%d %H:%M"),
+                   f"정상 {'·'.join(ok) or '-'}" + (f" · 문제 {', '.join(bad)}" if bad else ""))
+
+
+def check_alert_jobs():
+    """알림 작업이 등록돼 있고 마지막 실행이 정상 종료했는지 (launchd)."""
+    jobs = {"alerts": "변동·해석·연준 (10분)", "flash": "발표 속보 (1분)"}
+    parts, status = [], OK
+    for suffix, label in jobs.items():
+        out = subprocess.run(["launchctl", "print", f"gui/{_uid()}/com.kevinlee.market-dashboard-{suffix}"],
+                             capture_output=True, text=True).stdout
+        if not out:
+            parts.append(f"{label} 미등록")
+            status = FAIL
+            continue
+        m = re.search(r"last exit code = (\S+)", out)
+        code = m.group(1) if m else "?"
+        if code not in ("0", "(never"):
+            parts.append(f"{label} 마지막 종료 코드 {code} (로그: collected/alerts.log)")
+            status = WARN if status == OK else status
+        else:
+            parts.append(f"{label} 정상")
+    return _result("텔레그램 알림 작업", "⚡ 속보·🧠 해석·이례적 변동·연준", status, "-", " · ".join(parts))
+
+
 CHECKS = [check_collector, check_dashboard_service, check_treasury, check_cnbc, check_fred, check_yahoo,
           check_naver, check_krx, check_nasdaq, check_forexfactory, check_news, check_telegram, check_acm,
-          check_auctions, check_morning_brief]
+          check_auctions, check_morning_brief, check_release_sources, check_fed_regional,
+          check_alert_jobs]
 
 
 NAMES = {"collector": "수집기 (3시간마다)", "dashboard_service": "대시보드 자동 실행", "treasury": "미 재무부 국채 금리",
          "cnbc": "CNBC 실시간 금리", "fred": "FRED 경제지표", "yahoo": "Yahoo 시세", "naver": "네이버 (국내 지수)",
          "krx": "KRX Open API", "nasdaq": "Nasdaq 경제 캘린더", "forexfactory": "ForexFactory 일정",
          "news": "뉴스 RSS", "telegram": "AI 요약 (리서치·뉴스·바이사이드)", "acm": "뉴욕 연은 ACM 텀 프리미엄", "auctions": "재무부 입찰 결과",
-         "morning_brief": "아침 시황 원문"}
+         "morning_brief": "아침 시황 원문", "release_sources": "지표 실제치 직접 수집",
+         "fed_regional": "지역 연은 총재 연설", "alert_jobs": "텔레그램 알림 작업"}
 
 
 def check_all() -> pd.DataFrame:
@@ -307,4 +373,18 @@ def alert_changes(df: pd.DataFrame) -> list[str]:
         messages.append("회복: " + ", ".join(recovered))
     for m in messages:
         notify("시황 대시보드 데이터 상태", m[:230])
+    if messages:
+        telegram("🩺 데이터 상태\n" + "\n".join(messages))
     return messages
+
+
+def telegram(text: str) -> None:
+    """개인 봇으로도 (밖에 있을 때 맥 알림을 못 보므로). 채널에는 올리지 않음. 실패해도 조용히."""
+    if not (config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_CHAT_ID):
+        return
+    try:
+        import requests
+        requests.post(f"https://api.telegram.org/bot{config.TELEGRAM_BOT_TOKEN}/sendMessage", timeout=15,
+                      data={"chat_id": config.TELEGRAM_CHAT_ID, "text": text[:3500], "disable_web_page_preview": "true"})
+    except Exception:
+        pass

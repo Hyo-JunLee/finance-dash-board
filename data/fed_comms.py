@@ -385,6 +385,11 @@ def recent_speeches(days: int = 14) -> list[dict]:
             items += parse_feed(_get(url))
         except Exception:
             pass
+    try:  # 지역 연은 총재 연설 (data/fed_regional.py)
+        from data import fed_regional
+        items += fed_regional.recent()
+    except Exception:
+        pass
     cut = datetime.now() - timedelta(days=days)
     return sorted([i for i in items if datetime.fromisoformat(i["time"]) >= cut], key=lambda i: i["time"])
 
@@ -467,8 +472,16 @@ STANCE_LABEL = {2: "강한 매파", 1: "다소 매파", 0: "중립", -1: "다소
 def analyze_speech(item: dict) -> dict:
     from data.release_insight import drop_sentences, unknown_numbers
     from summarize import run_claude
-    role, text = speech_page(item["link"])
-    head = f"연사: {item['speaker']} ({role or '직책 미상'}) · 제목: {item['title']} · 장소: {item['venue']}\n"
+    if item.get("bank"):  # 지역 연은: 은행별 원고 (보스턴은 PDF)
+        from data import fed_regional
+        role, text = "총재", fed_regional.speech_text(item)
+        if not text:
+            fed_regional.mark_seen(item["link"])
+            raise RuntimeError("원고 없음 (행사 안내만) — 다시 보지 않음")
+    else:
+        role, text = speech_page(item["link"])
+    who = f"{item['venue'].replace(' 연은', '')} 연은 " if item.get("bank") else ""
+    head = f"연사: {item['speaker']} ({who}{role or '직책 미상'}) · 제목: {item['title']} · 장소: {item['venue']}\n"
     hints = number_hints(text)
     head += (hints + "\n\n") if hints else "\n"
     data, meta = run_claude(SPEECH_SYSTEM, SPEECH_SCHEMA, head + text, "아래 연설을 규칙에 따라 정리해 JSON으로만 답하라.")
@@ -491,7 +504,10 @@ def analyze_speech(item: dict) -> dict:
     data["topics"] = [tp for tp in data["topics"] if tp["view"]]
     if data["policy_relevant"] and not quotes:  # 근거를 확인할 수 없으면 점수는 매기지 않는다
         data["stance_unverified"] = True
-    return {**item, **data, "role": role, "speaker_ko": speaker_ko(item["speaker"], role, data.pop("speaker_name_ko", "")),
+    who_ko = speaker_ko(item["speaker"], role, data.pop("speaker_name_ko", ""))
+    if item.get("bank"):  # '뉴욕 연은 윌리엄스 총재'
+        who_ko = f"{item['venue']} {who_ko}"
+    return {**item, **data, "role": role, "speaker_ko": who_ko,
             "dropped_quotes": dropped, "meta": meta, "generated_at": datetime.now().isoformat(timespec="seconds")}
 
 

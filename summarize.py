@@ -56,6 +56,10 @@ def run_claude(system: str, schema: dict, text: str, instruction: str) -> tuple[
     data = out.get("structured_output")
     if data is None:  # 구조화 출력 필드가 없으면 본문 텍스트에서 JSON을 읽는다
         data = json.loads(out["result"])
+    head = str(data.get("headline", "")).strip() if isinstance(data, dict) else ""
+    if isinstance(data, dict) and "headline" in data and (len(head) < 8 or "placeholder" in head.lower()):
+        # 2026-12-03: JSON 오류 뒤 재시도에서 'placeholder'·빈 목록이 형식만 맞춰 와 직전 요약을 덮어씀 → 실패로 처리
+        raise RuntimeError(f"claude 결과가 빈 껍데기 (headline={head!r}) — 직전 요약을 그대로 둡니다")
     return data, {k: out.get(k) for k in ("duration_ms", "num_turns", "total_cost_usd")}
 
 
@@ -295,6 +299,8 @@ def summarize_buyside() -> None:
             "sources": [{"channel": s["channel"], "time": s["time"].strftime("%Y-%m-%d %H:%M"), "link": s["link"]}
                         for s in sources],
         })
+    if len(posts) >= 10 and not views:  # 글이 충분한데 관점 0개 = 비정상 응답 (없는 id만 왔거나 빈 목록)
+        raise RuntimeError(f"글 {len(posts)}개인데 관점 0개 — 직전 요약을 그대로 둡니다 (따라잡기에서 재시도)")
     payload = {
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "window_hours": BS_WINDOW_HOURS,
         "post_count": len(posts),

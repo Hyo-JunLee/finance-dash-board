@@ -37,7 +37,7 @@ def kr_intraday(code: str, label: str) -> pd.Series:
     return s.resample("10min").last().dropna() if label == "1주" else s
 
 
-ROLL_6H = {"KRW=X", "DX-Y.NYB"}      # 거의 24시간 거래 → 선물처럼 미 동부 18시 기준 세션
+ROLL_6H = {"KRW=X", "DX-Y.NYB", "JPY=X", "EUR=X"}      # 거의 24시간 거래 → 선물처럼 미 동부 18시 기준 세션
 ROLLING_24H = {"BTC-USD"}             # 24시간·365일 → 1일 = 최근 24시간
 
 

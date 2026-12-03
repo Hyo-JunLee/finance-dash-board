@@ -9,7 +9,7 @@ from data.econ_calendar import (actuals_bucket, ff_fetched_at, get_recent_indica
                                  refresh_bucket)
 from data.hyperliquid import is_weekend
 from data.intraday import session_bounds
-from data.market import SUMMARY_ITEMS, fmt_asof, get_snapshot
+from data.market import ALL_ITEMS, fmt_asof, get_snapshot
 from data.news import get_news, load_news_summary
 from data.telegram import load_summary, recent_posts
 from ui import (CONTEXT_CSS, DOWN_COLOR, UP_COLOR, Z_ALERT, context_html, mini_chart, session_chart, render_brief_cards, render_issues,
@@ -22,6 +22,7 @@ INTRADAY = {
     "spx": ("yahoo", "^GSPC", "us"), "ndx": ("yahoo", "^IXIC", "us"), "vix": ("yahoo", "^VIX", "vix"),
     "es": ("yahoo", "ES=F", "fut"), "nq": ("yahoo", "NQ=F", "fut"), "wti": ("yahoo", "CL=F", "fut"),
     "gold": ("yahoo", "GC=F", "fut"), "dxy": ("yahoo", "DX-Y.NYB", "fut"), "usdkrw": ("yahoo", "KRW=X", "fut"),
+    "usdjpy": ("yahoo", "JPY=X", "fut"), "usdeur": ("yahoo", "EUR=X", "fut"),
     "btc": ("yahoo", "BTC-USD", "24h"),
     "us2y": ("cnbc", "US2Y", "fut"), "us10y": ("cnbc", "US10Y", "fut"), "us2s10s": ("cnbc", "US10Y-US2Y", "fut"),
 }
@@ -31,7 +32,7 @@ def _fmt_value(snap: dict, key: str) -> str:
     v = snap["last"]
     match snap["kind"]:
         case "fx":
-            return f"{v:,.1f}원"
+            return {"usdjpy": f"{v:,.2f}엔", "usdeur": f"{v:.4f}유로"}.get(key, f"{v:,.1f}원")
         case "rate":
             return f"{v:.2f}%"
         case "spread":
@@ -46,7 +47,8 @@ def _fmt_delta(snap: dict) -> str:
     if snap["kind"] in ("rate", "spread"):
         bp = round(snap["chg"] * 100, 1) + 0.0  # 금리는 0.1bp 단위로 본다
         return f"{bp:+.1f}bp" if bp else "0.0bp"
-    return f"{snap['chg']:+,.2f} ({snap['pct']:+.2f}%)"
+    d = 4 if abs(snap["last"]) < 10 else 2  # 달러/유로는 소수 넷째 자리
+    return f"{snap['chg']:+,.{d}f} ({snap['pct']:+.2f}%)"
 
 
 
@@ -60,11 +62,11 @@ def _is_flat(snap: dict) -> bool:
 
 
 # ── 헤더 ─────────────────────────────────────────────
-head_l, head_r = st.columns([3, 2], vertical_alignment="bottom")
+head_l = st.container()
 head_l.title("오늘의 시황")
 head_l.caption(f"조회 시각 {datetime.now():%Y-%m-%d %H:%M} (KST) · 카드 시각은 KST (시각만 = 실시간, '종가' = 공식 마감) · "
-               f"막대 = 1년 최저\\~최고 중 현재 위치 · 차트 색 = 선택 기간 방향 · ⚡ = 평소 하루 변동의 {Z_ALERT:.0f}배 이상")
-period = head_r.segmented_control("차트 기간", list(PERIODS), default="1일") or "1일"
+               f"막대 = 1년 최저\\~최고 중 현재 위치 · 차트 색 = 선택 기간 방향 · ⚡ = 평소 하루 변동의 {Z_ALERT:.0f}배 이상 · "
+               "차트 기간은 자산군 줄마다 따로 고름")
 
 # ── 아침 시황 (원문 카드, AI 없음): 월~금 한화 · 토 @ehdwl FICC · 일 토요일 것 ──────
 def _esc(text: str) -> str:
@@ -110,9 +112,9 @@ if is_weekend():  # 주말: 아침 시황 아래에 24시간 시세 (하이퍼�
 # ── 요약 카드 (자산군별) ─────────────────────────────
 CARD_ROWS = [
     ("주식", ["kospi", "kosdaq", "spx", "ndx"]),
-    ("미국 지수 선물 (거의 24시간 거래 · 한국 낮에 보는 오늘 밤 미국장 분위기)", ["es", "nq"]),
+    ("미국 지수 선물·변동성 (선물은 거의 24시간 거래 · 한국 낮에 보는 오늘 밤 미국장 분위기)", ["es", "nq", "vix"]),
     ("금리", ["us2y", "us10y", "us2s10s", "kr3y"]),
-    ("환율·리스크", ["usdkrw", "dxy", "vix"]),
+    ("환율 (모두 1달러 기준 → 오르면 달러 강세 · 원/달러만 내리면 원화 고유 강세)", ["usdkrw", "dxy", "usdjpy", "usdeur"]),
     ("원자재·크립토", ["wti", "gold", "btc"]),
 ]
 
@@ -120,16 +122,18 @@ with st.spinner("시세 불러오는 중..."):
     snaps = {k: get_snapshot(k) for _, keys in CARD_ROWS for k in keys}
 
 
-def _load_intraday(label: str) -> dict:
-    """차트 기간 1일·1주: 카드별 장중 시계열 {key: Series} (못 받은 카드는 빠짐 → 일봉으로 대신)."""
+def _load_intraday(label: str, keys: tuple[str, ...]) -> dict:
+    """차트 기간 1일·1주: keys 카드의 장중 시계열 {key: Series} (못 받은 카드는 빠짐 → 일봉으로 대신)."""
     from data.intraday import cnbc_intraday, kr_intraday, us_intraday
     out = {}
     try:
-        yh = us_intraday(tuple(sym for src, sym, _ in INTRADAY.values() if src == "yahoo"), label)
+        yh = us_intraday(tuple(sym for k, (src, sym, _) in INTRADAY.items() if src == "yahoo" and k in keys), label)
     except Exception:
         yh = {}
     rates = {}
     for key, (src, sym, _) in INTRADAY.items():
+        if key not in keys and not (key in ("us2y", "us10y") and "us2s10s" in keys):  # 10Y−2Y는 두 금리로 계산
+            continue
         try:
             if src == "yahoo" and sym in yh:
                 out[key] = yh[sym]
@@ -139,7 +143,7 @@ def _load_intraday(label: str) -> dict:
                 out[key] = rates[sym] = cnbc_intraday(sym, label)
         except Exception:
             continue
-    if "US10Y" in rates and "US2Y" in rates:  # 10Y−2Y (종목마다 분봉 시각이 어긋나 직전 값끼리 맞춤)
+    if "us2s10s" in keys and "US10Y" in rates and "US2Y" in rates:  # 10Y−2Y (종목마다 분봉 시각이 어긋나 직전 값끼리 맞춤)
         from data.intraday import spread
         sp = spread(rates["US10Y"], rates["US2Y"])
         if len(sp) > 1:
@@ -181,15 +185,18 @@ st.html(CONTEXT_CSS)
 @st.fragment(run_every="60s")  # 지수 카드·그래프만 1분마다 다시 그림 (숫자는 1분, 분봉은 2분 캐시)
 def _cards() -> None:
     snaps = {k: get_snapshot(k) for _, keys in CARD_ROWS for k in keys}
-    intraday = _load_intraday(period) if period in ("1일", "1주") else {}
     alert_css = []
-    for group, keys in CARD_ROWS:
-        st.caption(f"**{group}**")
+    for i, (group, keys) in enumerate(CARD_ROWS):
+        cap, sel = st.columns([5, 2], vertical_alignment="bottom")
+        cap.caption(f"**{group}**")
+        period = sel.segmented_control("차트 기간", list(PERIODS), default="1일", key=f"ov_period_{i}",
+                                       label_visibility="collapsed") or "1일"  # 자산군마다 따로 (이 줄만 다시 그림)
+        intraday = _load_intraday(period, tuple(keys)) if period in ("1일", "1주") else {}
         for col, key in zip(st.columns(len(keys)), keys):  # 3장짜리 줄도 빈칸 없이 꽉 채움
             snap = snaps[key]
             with col, st.container(border=True, key=f"card_{key}"):
                 if snap is None:
-                    st.metric(SUMMARY_ITEMS[key][0], "N/A", help="데이터 수집 실패")
+                    st.metric(ALL_ITEMS[key][0], "N/A", help="데이터 수집 실패")
                     continue
                 st.metric(
                     # 기준 시각은 제목 줄에 (변화량 줄에 두면 좁은 화면에서 '11/…'처럼 잘림)

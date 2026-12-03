@@ -56,3 +56,8 @@ def test_jobs_report_includes_wages(tmp_path, monkeypatch):
     rf.check(datetime(2026, 11, 6, 8, 31, tzinfo=NY), send=sent.append)
     assert "시간당 임금 (전월비) 0.4% (예상 0.3% · 이전 0.3%) ▲상회" in sent[0]
     assert "시간당 임금 (전년비) 3.8%" in sent[0] and "Participation" not in sent[0]
+
+
+def test_adp_and_sp_pmi_in_flash():
+    assert {"adp nonfarm employment change", "s&p global services pmi"} <= rf.EXTRA
+    assert rf.in_window(datetime(2026, 12, 2, 8, 15, tzinfo=NY))   # ADP 08:15 ET
