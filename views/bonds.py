@@ -17,11 +17,17 @@ from data.macro import yahoo
 from data.market import card_context, fmt_asof, get_snapshot
 from data.rates import NOMINAL, get_treasury_curve
 from data.intraday import session_bounds
-from ui import CONTEXT_CSS, SERIES_COLORS, render_bond_briefs, _base_layout, curve_chart, kpi, line_chart, rate_card, returns_bar, show_chart
+from ui import CONTEXT_CSS, SERIES_COLORS, how_to_read, render_bond_briefs, _base_layout, curve_chart, kpi, line_chart, rate_card, returns_bar, show_chart
 
 st.title("채권")
-st.caption(f"조회 시각 {datetime.now():%Y-%m-%d %H:%M} · 미국: 재무부·뉴욕 연은·FRED·FiscalData · 한국: KRX "
-           "· 금리 변화 단위 bp(0.01%p)")
+_h1, _h2 = st.columns([6, 1], vertical_alignment="bottom")
+_h1.caption(f"조회 시각 {datetime.now():%Y-%m-%d %H:%M}")
+how_to_read(
+    "**출처**: 미국 = 재무부·뉴욕 연은·FRED·FiscalData·TreasuryDirect·CNBC · 한국 = KRX",
+    "**단위**: 금리 변화는 bp (0.01%p) · 빨강 = 금리 상승",
+    "**금리 카드**: 재무부 종가 + CNBC 실시간 (시각만 = 실시간) · 실질금리·BEI는 재무부 종가 · 막대 = 1년 최저\\~최고 중 현재 위치",
+    "**카드 차트 1일·1주** = CNBC 장중 (미 동부 18시 세션). 실질금리·BEI 선은 CNBC TIPS 10년 시세라 재무부 값과 수 bp 다를 수 있음",
+    where=_h2)
 render_bond_briefs()  # 맨 위 원문 박스: 미 국채(아침) | 국고채(마감)
 
 
@@ -274,10 +280,11 @@ def _flow_section(window, attr, noise_bp, since_c, common_end, premium_like, d2,
     with row2[1]:
         if srf_note:
             st.markdown(srf_note)
-        st.caption("판정에 쓰는 스트레스 지표(윗줄): 레버리지 펀드 주간 변화, SOFR−IORB, 입찰 약세, 금리 변동성. "
-                   "주식·채권 상관은 참고용입니다. :orange[주황색 기준일]은 주간 발표이거나 대체 지표라는 뜻입니다. "
-                   f"연준 상설 레포기구(SRF) 이용액은 평소 0에 가까워 ${SRF_WARN_BN:.0f}bn 이상일 때만 경고합니다. "
-                   "스왑스프레드는 무료 SOFR 스왑금리 소스가 없어 다루지 않습니다.")
+        how_to_read(
+            "**판정에 쓰는 스트레스 지표(윗줄)**: 레버리지 펀드 주간 변화, SOFR−IORB, 입찰 약세, 금리 변동성",
+            "주식·채권 상관은 참고용 · :orange[주황색 기준일] = 주간 발표이거나 대체 지표",
+            f"연준 상설 레포기구(SRF) 이용액은 평소 0에 가까워 ${SRF_WARN_BN:.0f}bn 이상일 때만 경고",
+            "스왑스프레드는 무료 SOFR 스왑금리 소스가 없어 다루지 않음")
         if errors:
             st.caption("불러오지 못한 지표: " + " · ".join(f"{k} ({v})" for k, v in errors.items()))
 
@@ -399,9 +406,6 @@ _events = _bond_events()
 if _events:
     st.markdown(f"**📅 2주 안 채권 이벤트** · {_events}",
                 help="국채 입찰: TreasuryDirect 예정 공고 · 미국 지표: FRED 발표 일정 · 금통위: 한국은행")
-st.caption("금리 카드: 재무부 종가 + CNBC 실시간 (시각만 = 실시간) · 실질금리·BEI는 재무부 종가 · "
-           "차트 1일·1주 = CNBC 장중 (미 동부 18시 세션, 실질금리·BEI 선은 CNBC TIPS 10년 시세라 재무부 값과 수 bp 다를 수 있음) · "
-           "막대 = 1년 최저\\~최고 중 현재 위치 · 기간 변화는 bp")
 
 
 def _global_rates() -> None:
@@ -418,8 +422,13 @@ def _global_rates() -> None:
     window = r.segmented_control("변화 기간", ["1일", "1주", "1개월", "YTD"], default="1일", key="gy_window",
                                  label_visibility="collapsed") or "1일"
     st.html(global_yield_html(gr.table(q, hist), window))
-    st.caption("출처: CNBC 시세 (나라별 시장 시간 기준, 시각 표시) · 1일 = 전일 종가 대비, 1주·1개월·YTD = 그날 이전 마지막 종가 대비 "
-               "· 유럽·일본은 그 나라 장이 끝나면 다음 날 개장까지 값이 멈춤")
+    how_to_read(
+        "**출처**: CNBC 시세 (나라별 시장 시간 기준, 시각 표시) · 유럽·일본은 그 나라 장이 끝나면 다음 날 개장까지 값이 멈춤",
+        "**변화 기준**: 1일 = 전일 종가 대비, 1주·1개월·YTD = 그날 이전 마지막 종가 대비",
+        "**미국−독일** = 미국 금리가 상대적으로 얼마나 높은지 (달러·유로 흐름과 연결) · "
+        "**이탈리아·프랑스−독일** = 유로존 재정 위험 프리미엄 (벌어지면 재정 불안)",
+        "**일본 30년물**: 생보사·연기금 수요 약화와 BOJ 국채 매입 축소로 변동이 커짐. "
+        "일본 투자자의 해외 채권 수요를 통해 미국·유럽 장기금리에도 영향을 줄 수 있음")
     yrs = {"6개월": 0.5, "1년": 1, "2년": 2}[st.segmented_control("차트 기간", ["6개월", "1년", "2년"], default="1년",
                                                                 key="gy_years") or "1년"]
     start = pd.Timestamp.now() - pd.DateOffset(months=int(yrs * 12))
@@ -429,14 +438,10 @@ def _global_rates() -> None:
         show_chart(line_chart({c: cut(gr.series(hist, q, c, "10Y")) for c in gr.COUNTRIES}, "주요국 10년물", unit="%"))
     with r:
         show_chart(line_chart({k: cut(v) for k, v in gr.spreads(hist, q).items()}, "금리차 (bp)", unit="bp", decimals=0))
-        st.caption("미국−독일: 미국 금리가 상대적으로 얼마나 높은지 (달러·유로 흐름과 연결) · 이탈리아·프랑스−독일: 유로존 재정 위험 "
-                   "프리미엄 (벌어지면 재정 불안)")
     l, r = st.columns(2, gap="large")
     with l:
         show_chart(line_chart({f"일본 {t}": cut(gr.series(hist, q, "일본", t)) for t in gr.TENORS}, "일본 국채 (초장기물 수급 확인)",
                               unit="%"))
-        st.caption("일본 30년물은 생보사·연기금 수요 약화와 BOJ 국채 매입 축소로 변동이 커졌고, 일본 투자자의 해외 채권 수요를 "
-                   "통해 미국·유럽 장기금리에도 영향을 줄 수 있음")
     with r:
         show_chart(line_chart({c: cut(gr.series(hist, q, c, "30Y")) for c in ["미국", "영국", "독일", "일본"]},
                               "주요국 30년물 (장기물 동조화)", unit="%"))
@@ -579,8 +584,10 @@ def _fomc_event() -> None:
         st.markdown(f"**{cur_label}** · 비교: {kind} 회의 {len(pool)}회 ({sample}){fw_txt}")
         if notes:
             st.markdown("  \n".join(f"· {n}" for n in notes))
-        st.caption(f"기준 = {base_label} 종가 · 결정일(t=0) 종가부터 성명서(미 동부 14:00) 반응 포함 · "
-                   "음영 = 과거 회의 25~75% 범위 · 결정 구분은 연방기금 목표 상단(FRED) 변화 · 긴급 회의(2020-03) 제외")
+        how_to_read(
+            f"**기준** = {base_label} 종가 · 결정일(t=0) 종가부터 성명서(미 동부 14:00) 반응 포함",
+            "**음영** = 과거 회의 25\\~75% 범위",
+            "결정 구분은 연방기금 목표 상단(FRED) 변화 · 긴급 회의(2020-03) 제외")
 
     with st.expander("📋 회의별 반응 (최근 16회)"):
         recent = [d for d in past if d >= date(2016, 1, 1)][-16:]
@@ -609,7 +616,7 @@ with tabs[0]:
 
     c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
     c1.markdown("##### 10년물 금리는 왜 움직였나")
-    c1.caption("맨 위는 AI 판단(토요일 정기 + 큰 이벤트 다음 날), 아래 '근거'는 정해진 공식으로 계산한 규칙 기반 분해입니다.")
+    c1.caption("맨 위 = AI 판단 · 아래 근거 = 규칙 기반 계산")
     window = c2.segmented_control("변화 기간", list(FLOW_JUDGE_WINDOWS), default="1개월", key="dec_win") or "1개월"
     ai_slot = st.container()  # AI 판단 카드: 아래 규칙 계산이 끝난 뒤 채운다
     _decomp_explorer()
@@ -826,11 +833,10 @@ with tabs[4]:
         }, na_rep="-"),
         hide_index=True, width="stretch",
     )
-    st.caption(
-        "평가: 같은 만기 직전 6회 평균 대비 응찰률↑·딜러 비중↓ = 💪 강함, 응찰률↓·딜러 비중↑ = ⚠️ 약함 (딜러는 남은 물량을 떠안는 역할이라 "
-        "비중이 높을수록 실수요가 약했다는 뜻). 해외(%) = 해외 중앙은행·기관 등 간접 응찰. "
-        "괄호 = 같은 만기 직전 6회 평균."
-    )
+    how_to_read(
+        "**평가**: 같은 만기 직전 6회 평균 대비 응찰률↑·딜러 비중↓ = 💪 강함, 응찰률↓·딜러 비중↑ = ⚠️ 약함",
+        "딜러는 남은 물량을 떠안는 역할 → 비중이 높을수록 실수요가 약했다는 뜻",
+        "**해외(%)** = 해외 중앙은행·기관 등 간접 응찰 · **괄호** = 같은 만기 직전 6회 평균")
 
     terms = [t for t in ["2-Year", "3-Year", "5-Year", "7-Year", "10-Year", "20-Year", "30-Year"] if t in set(done["만기"])]
     term = st.segmented_control("만기별 추이", terms, default="10-Year" if "10-Year" in terms else terms[0], key="auc_term")
@@ -867,7 +873,8 @@ with tabs[5]:
         show_chart(line_chart({"순유동성": d["순유동성"] / d["순유동성"].iloc[0] * 100,
                                "S&P 500": spx_w / spx_w.iloc[0] * 100},
                               "순유동성 vs S&P 500 (시작 = 100)", hline=100, decimals=1))
-    st.caption("순유동성은 시장에서 널리 쓰는 근사 지표입니다. 위험자산과의 동행은 기간에 따라 달라 인과관계로 해석하면 안 됩니다.")
+    how_to_read("순유동성은 시장에서 널리 쓰는 근사 지표",
+                "위험자산과의 동행은 기간에 따라 달라 인과관계로 해석하면 안 됨")
 
 # ── 5. 한국 국채 (KRX 국채전문유통시장) ─────────────────
 with tabs[6]:
@@ -925,13 +932,13 @@ with tabs[6]:
     with l:
         show_chart(line_chart({"명목 10년": kr["10Y"], "물가채 10년": kr[REAL_10Y].dropna(), "BEI 10년": kr["BEI 10Y"].dropna()},
                               "명목 = 실질(물가채) + 기대인플레 (10년)", unit="%"))
-        st.caption(f"물가채는 유동성이 낮아 거래 없는 날이 있고({kr[REAL_10Y].isna().sum()}일), "
-                   "BEI에 유동성 프리미엄이 섞여 있어 미국 BEI보다 노이즈가 큽니다.")
     with r:
         show_chart(line_chart(spread.to_dict("series"), "한미 금리차 (미국 − 한국, bp)", unit="bp", hline=0,
                               decimals=0))
     usdkrw = yahoo("KRW=X", years=kr_years + 1)
     usdkrw = usdkrw[usdkrw.index >= kr.index[0]]
     show_chart(line_chart({"원/달러": usdkrw}, "원/달러 환율 (금리차와 함께 보기)", height=240, decimals=1))
-    st.caption("한미 금리차가 벌어지면(미국 금리가 더 높아지면) 달러 수요가 늘어 원화 약세 압력이 커지는 경향이 있지만, "
-               "무역수지·위험선호 등 다른 요인도 커서 항상 같이 움직이지는 않습니다.")
+    how_to_read(
+        f"**물가채**는 유동성이 낮아 거래 없는 날이 있고({kr[REAL_10Y].isna().sum()}일), BEI에 유동성 프리미엄이 섞여 미국 BEI보다 노이즈가 큼",
+        "**한미 금리차**가 벌어지면(미국 금리가 더 높아지면) 달러 수요가 늘어 원화 약세 압력이 커지는 경향. "
+        "다만 무역수지·위험선호 등 다른 요인도 커서 항상 같이 움직이지는 않음")

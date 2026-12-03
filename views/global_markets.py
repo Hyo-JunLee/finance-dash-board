@@ -11,7 +11,7 @@ from data.earnings import KST_HINT, upcoming
 from data.hyperliquid import is_weekend
 from data.intraday import cnbc_intraday, session_bounds, us_intraday
 from data.market import SUMMARY_ITEMS, card_context, fmt_asof, get_snapshot
-from ui import (CONTEXT_CSS, DOWN_COLOR, UP_COLOR, Z_ALERT, expiry_line, index_card, line_chart, render_hl_section,
+from ui import (CONTEXT_CSS, how_to_read, DOWN_COLOR, UP_COLOR, Z_ALERT, expiry_line, index_card, line_chart, render_hl_section,
                 render_us_brief,
                 returns_bar, show_chart, term_structure_chart, treemap)
 
@@ -21,7 +21,20 @@ CHART_PERIODS = {"3개월": pd.DateOffset(months=3), "6개월": pd.DateOffset(mo
                  "YTD": "YTD", "1년": pd.DateOffset(years=1), "2년": pd.DateOffset(years=2)}
 
 st.title("미국 증시")
-st.caption(f"조회 시각 {datetime.now():%Y-%m-%d %H:%M} · Yahoo Finance (수정주가, 5분 캐시) · 상승 빨강 / 하락 파랑")
+_h1, _h2 = st.columns([6, 1], vertical_alignment="bottom")
+_h1.caption(f"조회 시각 {datetime.now():%Y-%m-%d %H:%M}")
+how_to_read(
+    "**출처**: Yahoo Finance (수정주가, 5분 캐시) · 금리 = CNBC 실시간(전일 대비 bp), 마감 후엔 재무부 종가 · 상승 빨강 / 하락 파랑",
+    "**카드 시각**: 한국 시간 · 🟢 장중 = 최신 체결 시각 (Yahoo, 최대 15분 지연) · '종가' = 뉴욕 정규장 마감 · "
+    "선물 '마지막 체결' = 거래가 멈춘 시각 (주말·휴장·일일 정산 시간)",
+    f"**막대** = 1년 최저\\~최고 중 현재 위치 · **⚡** = 평소 하루 변동의 {Z_ALERT:.0f}배 이상",
+    "**시장 폭**: 지수는 시가총액 가중이라 대형 몇 종목이 끌어올릴 수 있음. 이 비율은 종목 수 기준이라 "
+    "'얼마나 많은 종목이 함께 오르는지'를 봄 → 지수 상승 중 비율이 떨어지면 상승이 좁아지는 신호",
+    "**변동성**: VIX·SKEW·VVIX = Cboe 지수 (Yahoo, 일봉) · 기간구조가 오른쪽 아래로 기울면(9일 > 3개월) 단기 공포가 큰 상태",
+    "**기업 뉴스**: AI(Claude)가 증권사 텔레그램 채널 글을 정리한 것으로 원문과 다를 수 있음 · 티커 옆 등락은 시세표 기준 · 투자 권유 아님",
+    "**실적 캘린더**: Nasdaq · 히트맵 대형주 + TSMC + 시총 1,000억 달러 이상 · 장 전 = 개장 전, 장 후 = 마감 후 발표 "
+    "(한국 시간은 대략) · 서프라이즈 = 실제 EPS가 예상보다 몇 % 높았는지",
+    where=_h2)
 render_us_brief()  # 맨 위 원문 박스 (국내 증시의 마감 시황 박스와 같은 자리)
 render_hl_section(expanded=is_weekend())  # 주말엔 펼쳐서, 평일엔 접어서
 
@@ -111,10 +124,6 @@ def _index_cards() -> None:
                        _intraday(SUMMARY_ITEMS[key][2]),
                        session=(session_bounds(_rate_intraday(key), "fut") if key in RATE_CNBC and idx_period == "1일"
                                 else None if key in RATE_CNBC else _session(SUMMARY_ITEMS[key][2], "fut")))
-    st.caption("기준 시각은 한국 시간 · 🟢 장중은 최신 체결 시각(Yahoo, 최대 15분 지연), '종가'는 뉴욕 정규장 마감 · "
-               "금리: CNBC 실시간(전일 대비 bp), 마감 후엔 재무부 종가 · "
-               "선물 '마지막 체결'은 거래가 멈춘 시각(주말·휴장·일일 정산 시간) · "
-               f"막대 = 1년 최저\\~최고 중 현재 위치 · ⚡ = 평소 하루 변동의 {Z_ALERT:.0f}배 이상")
 
 
 
@@ -194,8 +203,6 @@ def _company_news() -> None:
                 st.caption(" · ".join(f"[{config.COMPANY_NEWS_CHANNELS.get(s['channel'], s['channel'])} "
                                       f"{pd.Timestamp(s['time']):%m/%d %H:%M}]({s['link']})"
                                       for s in x.get("sources", [])))
-        st.caption("AI(Claude)가 증권사 텔레그램 채널 글을 정리한 것으로 원문과 다를 수 있음 · 티커 옆 등락은 시세표 기준"
-                   "(전일 = 전 거래일 정규장, 프리/애프터 = 시간외) · 투자 권유 아님")
 
 
 if not config.PUBLIC_MODE:
@@ -210,7 +217,7 @@ with st.spinner("히트맵 불러오는 중... (첫 로딩 시 시가총액 계�
 if heat.empty:
     st.warning("히트맵 데이터를 불러오지 못했습니다.")
 else:
-    st.plotly_chart(treemap(heat, COLOR_RANGE[period]), width="stretch", config={"displayModeBar": False})
+    st.plotly_chart(treemap(heat, COLOR_RANGE[period], price_col="현재가"), width="stretch", config={"displayModeBar": False})
     st.caption(f"{len(heat)}개 종목 · 크기 = 시가총액(발행주식수 × 현재가) · 섹터 타일 수익률은 시총 가중 평균")
 
 # ── 시장 폭: 대형주 중 이동평균 위 종목 비율 ─────────────────────
@@ -240,8 +247,6 @@ if len(breadth) > 6:
     year = breadth[breadth.index >= breadth.index[-1] - pd.Timedelta(days=365)]
     show_chart(line_chart({c: year[c] for c in year.columns}, "이동평균 위 종목 비율 (최근 1년)", unit="%",
                           hline=50, hline_label="50%", decimals=0, height=240))
-    st.caption("지수는 시가총액 가중이라 대형 몇 종목이 끌어올릴 수 있음 · 이 비율은 종목 수 기준이라 '얼마나 많은 종목이 함께 오르는지'를 봄 · "
-               "지수 상승 중 비율이 떨어지면 상승이 좁아지는 신호")
 
 # ── 🎲 변동성·포지션: VIX 기간구조·SKEW·VVIX·CFTC S&P 선물 포지션·옵션 만기 ─────────
 def _derivatives_us() -> None:
@@ -291,7 +296,6 @@ def _derivatives_us() -> None:
     st.markdown("**📅 옵션 만기** · " + expiry_line(markets=("미국", "국내")),
                 help="미국 월물 옵션 = 매월 셋째 금요일, 3·6·9·12월은 지수 선물·옵션·개별 주식 선물·옵션이 함께 끝나는 "
                      "쿼드러플 위칭 · 국내 = 매월 둘째 목요일, 분기월은 선물·옵션 동시만기 (휴일 순연은 반영 안 함)")
-    st.caption("VIX·SKEW·VVIX: Cboe 지수(Yahoo, 일봉) · 기간구조가 오른쪽 아래로 기울면(9일 > 3개월) 단기 공포가 큰 상태")
 
 
 _derivatives_us()
@@ -366,13 +370,12 @@ def _quote_section() -> None:
             column_config={"종목": st.column_config.TextColumn(pinned=True)},
         )
         live = (quotes["상태"] != "마감").sum()
-        st.caption(f"{len(q)}개 종목 · 전 거래일 정규장 종가 대비 · 기준 시각은 한국 시간 "
-                   f"(장중 {live}개는 Yahoo 1분봉 최신값, 최대 15분 지연 / 마감은 뉴욕 16:00 종가) · "
-                   "열 제목을 누르면 정렬 · TSMC는 뉴욕 상장 ADR(TSM) · 1분마다 자동 갱신")
-        st.caption(r"시간외: 애프터마켓(뉴욕 16:00\~20:00, 한국 06:00\~10:00 · 서머타임 05:00\~09:00)은 그날 정규장 종가 대비, "
-                   r"프리마켓(뉴욕 04:00\~09:30)은 전 거래일 정규장 종가 대비 · Yahoo 5분봉 마지막 값 · "
-                   "시간외에는 거래가 뜸한 종목이 많아 마지막 체결이 수십 분 전일 수 있음(시간외 시각 확인) · "
-                   "가격이 튈 수 있음 · 정규장 중에는 비어 있음")
+        st.caption(f"{len(q)}개 종목 · 전 거래일 정규장 종가 대비 · 장중 {live}개 · 열 제목을 누르면 정렬 · 1분마다 자동 갱신")
+        how_to_read(
+            "기준 시각은 한국 시간 · 장중은 Yahoo 1분봉 최신값 (최대 15분 지연), 마감은 뉴욕 16:00 종가 · TSMC는 뉴욕 상장 ADR(TSM)",
+            "**시간외**: 애프터마켓(뉴욕 16:00\\~20:00, 한국 06:00\\~10:00 · 서머타임 05:00\\~09:00)은 그날 정규장 종가 대비, "
+            "프리마켓(뉴욕 04:00\\~09:30)은 전 거래일 정규장 종가 대비 · Yahoo 5분봉 마지막 값",
+            "시간외에는 거래가 뜸한 종목이 많아 마지막 체결이 수십 분 전일 수 있고 가격이 튈 수 있음 · 정규장 중에는 비어 있음")
 
 
 _quote_section()
@@ -418,8 +421,6 @@ else:
             cols = ["날짜", "종목", "예상 EPS", "실제 EPS", "서프라이즈(%)"]
             st.dataframe(done[cols].style.map(_surprise_color, subset=["서프라이즈(%)"]).format(fmt, na_rep="-"),
                          hide_index=True, width="stretch", height=38 + 35 * len(done))
-    st.caption("Nasdaq 실적 캘린더 · 히트맵 대형주 + TSMC + 시가총액 1,000억 달러 이상 · 장 전 = 미국 개장 전 발표, "
-               "장 후 = 마감 후 발표 (한국 시간은 대략) · 서프라이즈 = 실제 EPS가 예상보다 몇 % 높았는지")
 
 st.divider()
 

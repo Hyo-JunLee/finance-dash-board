@@ -40,7 +40,7 @@ def test_check_and_run_waits_30min_and_runs_once(tmp_path, monkeypatch):
     assert len(ri.check_and_run(ny(9, 5), send=sent.append, channel=posted.append)) == 1  # 30분 지남 → 실행
     assert posted == sent                                                   # 내 채널에도 같은 해석
     assert ri.check_and_run(ny(9, 15), send=sent.append) == []             # 이미 함
-    assert len(calls) == 1 and sent[0].startswith("<b>근원 PCE 물가</b>\n")  # 제목 = 지표 이름 (시각은 속보에 이미 있음)
+    assert len(calls) == 1 and sent[0].startswith("<b>근원 PCE 물가 0.3% (예상 0.3% · 이전 0.3%) = 부합</b>\n")  # 첫 줄 = 발표 숫자
     assert ri.load()[0]["slot"] == "2026-11-25 08:30 ET"
 
 
@@ -116,3 +116,17 @@ def test_build_facts_includes_fed_probabilities(monkeypatch):
     sec = f.split("발표 전후 30분 시장 반응")[-1].split("참고:")[0]
     assert "FOMC 회의별 확률 변화" in sec and "70% → 90%" in sec
     assert ri._moves(sec.splitlines()) == {"미 2년물": ("+5.0bp", "4.850%")}     # 장 마감 표에는 금리만
+
+
+def test_number_lines_on_top_of_message_and_card():
+    group = [{"eventName": "ISM Services PMI", "actual": "55.8", "consensus": "54.5", "previous": "54.5", "source": "ISM"},
+             {"eventName": "Some Minor Index", "actual": "1.0", "consensus": "", "previous": ""}]
+    nums = ri.number_lines(group)
+    assert nums == ["ISM 서비스업 PMI 55.8 (예상 54.5 · 이전 54.5) ▲상회 [ISM]"]        # 속보 대상만, 속보와 같은 형식
+    ins = {"events": ["ISM Services PMI"], "numbers": nums, "headline": "수요 견조 → 금리↑", "meaning": "m"}
+    t = ri.telegram_text(ins)
+    assert t.startswith("<b>ISM 서비스업 PMI 55.8 (예상 54.5 · 이전 54.5) ▲상회 [ISM]</b>\n수요 견조")
+    assert ri.telegram_text({**ins, "numbers": []}).startswith("<b>ISM 서비스업 PMI</b>\n")  # 예전 기록: 이름만
+    import ui
+    card = ui._insight_html({**ins, "slot": "2026-12-03 10:00 ET", "when_kst": "12/04 00:00"})
+    assert '<span class="up">▲상회</span>' in card and '<span class="src">[ISM]</span>' in card

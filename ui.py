@@ -355,8 +355,17 @@ def dual_axis_chart(left: dict, right: dict, title: str | None = None, left_unit
     return fig
 
 
-def treemap(df, color_range: float, height: int = 620, root: str = "S&P 500 대형주"):
-    """섹터 > 종목 트리맵. 크기=시가총액, 색=수익률(%). 섹터·전체 수익률은 시총 가중 평균."""
+def _money(v: float, krw: bool) -> str:
+    """시총·가격 표기: 원화 = 조·억원, 달러 = $T·$B."""
+    if krw:
+        return f"{v / 1e12:,.1f}조원" if v >= 1e12 else f"{v / 1e8:,.0f}억원"
+    return f"${v / 1e12:,.2f}T" if v >= 1e12 else f"${v / 1e9:,.1f}B"
+
+
+def treemap(df, color_range: float, height: int = 620, root: str = "S&P 500 대형주",
+            price_col: str | None = None, price_label: str = "현재가", krw: bool = False):
+    """섹터 > 종목 트리맵. 크기=시가총액, 색=수익률(%). 섹터·전체 수익률은 시총 가중 평균.
+    price_col이 있으면 종목에 마우스를 올렸을 때 가격도 (price_label: '현재가' 또는 '종가'). krw = 원화 표기."""
     import plotly.graph_objects as go
 
     sectors = df.groupby("섹터").apply(
@@ -379,14 +388,18 @@ def treemap(df, color_range: float, height: int = 620, root: str = "S&P 500 대�
             f"<span style='font-size:{max(10, round(z * 0.78))}px'>{r:+.2f}%</span>"
             for z, i, r in zip(sizes, ids, rets)]
 
+    n_head = 1 + len(sectors)
+    prices = [""] * n_head + ([f"{price_label} " + (f"{p:,.0f}원" if krw else f"${p:,.2f}") + "<br>"
+                               if p == p else "" for p in df[price_col]] if price_col else [""] * len(df))
+    caps = [_money(v, krw) for v in values]
     fig = go.Figure(go.Treemap(
         ids=ids, labels=ids, parents=parents, values=values, branchvalues="total",
-        customdata=list(zip(rets, text)),
+        customdata=list(zip(rets, text, prices, caps)),
         marker=dict(colors=rets, colorscale=DIVERGING_SCALE, cmid=0, cmin=-color_range, cmax=color_range,
                     line=dict(width=2, color="#0e1117"),  # 타일 사이 2px 간격
                     colorbar=dict(ticksuffix="%", thickness=10, len=0.6)),
         texttemplate="%{customdata[1]}",
-        hovertemplate="<b>%{label}</b><br>수익률 %{customdata[0]:+.2f}%<br>시총 $%{value:,.3s}<extra></extra>",
+        hovertemplate="<b>%{label}</b><br>%{customdata[2]}수익률 %{customdata[0]:+.2f}%<br>시총 %{customdata[3]}<extra></extra>",
         textfont=dict(color="white", size=16), pathbar=dict(visible=False),
     ))
     fig.update_layout(height=height, margin=dict(l=0, r=0, t=8, b=0), paper_bgcolor="rgba(0,0,0,0)",
@@ -556,7 +569,20 @@ def render_issues(payload: dict, per_region: int = 5) -> None:
 
 
 # ── 오늘의 시황 카드용 미니 차트 (x축 날짜 표시) ───────
-def session_chart(s, up: bool, start, end, base: float | None = None, height: int = 96):
+def _range_labels(fig, lo: float, hi: float, unit: str = "") -> int:
+    """차트 오른쪽 바깥에 기간 최고·최저값만 작게 (세로 축 대신). 필요한 오른쪽 여백(px)을 돌려준다.
+    자릿수는 최고−최저 폭에 맞춰 (지수 0자리, 환율 1자리, 금리 3자리 정도)."""
+    import math
+    span = hi - lo
+    dec = 2 if span <= 0 else max(0, min(4, math.ceil(-math.log10(span)) + 1))
+    texts = [f"{v:,.{dec}f}{unit}" for v in (hi, lo)]
+    for v, t in zip((hi, lo), texts):
+        fig.add_annotation(x=1, xref="paper", y=v, yref="y", xanchor="left", yanchor="middle", xshift=3,
+                           showarrow=False, text=t, font=dict(size=9, color=_MUTED))
+    return 6 + 6 * max(len(t) for t in texts)
+
+
+def session_chart(s, up: bool, start, end, base: float | None = None, height: int = 96, unit: str = ""):
     """1일 장중 차트: 가로축 = 장 시작~마감 고정, 지금까지만 선, 현재 위치 세로 점선, 전일 종가 가로 점선."""
     import plotly.graph_objects as go
 
@@ -585,15 +611,16 @@ def session_chart(s, up: bool, start, end, base: float | None = None, height: in
                             (1, "right", f"{end:%H:%M} 마감")):
         fig.add_annotation(x=x, xref="paper", y=0, yref="paper", yanchor="top", xanchor=anchor, showarrow=False,
                            text=text, font=dict(size=10, color=_MUTED), yshift=-2)
-    fig.update_layout(height=height, margin=dict(l=0, r=0, t=12 if live else 2, b=16), showlegend=False,
-                      hovermode="x", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    lo_s, hi_s = float(s.min()), float(s.max())  # 라벨은 선의 실제 최고·최저 (전일 종가 제외)
+    fig.update_layout(height=height, margin=dict(l=0, r=_range_labels(fig, lo_s, hi_s, unit), t=12 if live else 2, b=16),
+                      showlegend=False, hovermode="x", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
     fig.update_yaxes(visible=False, range=[lo - pad, hi + pad])
     fig.update_xaxes(showgrid=False, ticks="", showticklabels=False, linecolor=_GRID, range=[start, end])
     return fig
 
 
-def mini_chart(s, up: bool, days: int, height: int = 96):
-    """카드 아래 작은 영역 차트. y축은 숨기고 x축에 날짜 눈금 3~4개, 마우스를 올리면 날짜·값."""
+def mini_chart(s, up: bool, days: int, height: int = 96, unit: str = ""):
+    """카드 아래 작은 영역 차트. y축 대신 오른쪽에 기간 최고·최저값, x축에 날짜 눈금 3~4개, 마우스를 올리면 날짜·값."""
     import plotly.graph_objects as go
 
     color = UP_COLOR if up else DOWN_COLOR
@@ -608,8 +635,8 @@ def mini_chart(s, up: bool, days: int, height: int = 96):
     ))
     lo, hi = float(s.min()), float(s.max())
     pad = (hi - lo) * 0.08 or abs(hi) * 0.01 or 1
-    fig.update_layout(height=height, margin=dict(l=0, r=0, t=2, b=0), showlegend=False, hovermode="x",
-                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
+    fig.update_layout(height=height, margin=dict(l=0, r=_range_labels(fig, lo, hi, unit), t=2, b=0), showlegend=False,
+                      hovermode="x", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
     fig.update_yaxes(visible=False, range=[lo - pad, hi + pad])
     axis = dict(showgrid=False, ticks="", tickfont=dict(size=10, color=_MUTED), linecolor=_GRID)
     if intraday:
@@ -714,9 +741,9 @@ def index_card(card_key: str, title: str, snap: dict, days: int, spark: pd.Serie
         if len(spark) > 1:
             up = chg >= 0 if intraday and days <= 1 else spark.iloc[-1] >= spark.iloc[0]
             if intraday and days <= 1 and session:  # 1일: 장 시작~마감 고정 축 + 현재 위치 + 전일 종가 선
-                show_chart(session_chart(spark, up, *session, base=snap["last"] - chg))
+                show_chart(session_chart(spark, up, *session, base=snap["last"] - chg, unit="%" if rate else ""))
             else:
-                show_chart(mini_chart(spark, up, days))
+                show_chart(mini_chart(spark, up, days, unit="%" if rate else ""))
         elif intraday:
             st.caption("장중 데이터 없음")
     if snap["z"] == snap["z"] and abs(snap["z"]) >= Z_ALERT:
@@ -888,6 +915,8 @@ INSIGHT_CSS = """<style>
       background:rgba(155,123,224,.06); font-size:.86rem; line-height:1.5; }
 .ri-top { font-size:.74rem; opacity:.65; margin-bottom:.15rem; }
 .ri-head { font-weight:700; font-size:1rem; margin-bottom:.45rem; }
+.ri-nums { font-size:.84rem; font-weight:600; line-height:1.55; margin:.1rem 0 .35rem; }
+.ri-nums .up { color:#e66767; } .ri-nums .dn { color:#3987e5; } .ri-nums .src { font-weight:400; opacity:.6; }
 .ri-row { display:grid; grid-template-columns: 5.6rem 1fr; gap:.6rem; padding:.18rem 0; }
 .ri-lab { font-size:.72rem; font-weight:700; opacity:.8; padding-top:.12rem; }
 .ri-close { margin-top:.3rem; padding-top:.45rem; border-top:1px dashed rgba(255,255,255,.12); }
@@ -914,6 +943,13 @@ def _age_label(n: int) -> str:
     return "오늘" if n <= 0 else "어제" if n == 1 else f"{n}일 전"
 
 
+def _num_line(x: str) -> str:
+    """발표 숫자 줄: ▲상회 빨강 · ▼하회 파랑 · [출처] 흐리게."""
+    import re as _re
+    t = _esc(x).replace("▲상회", '<span class="up">▲상회</span>').replace("▼하회", '<span class="dn">▼하회</span>')
+    return _re.sub(r"\[([^\]]+)\]$", r'<span class="src">[\1]</span>', t)
+
+
 def _insight_html(ins: dict, top: bool = True) -> str:
     from data.release_insight import SECTIONS
     keys = list(dict.fromkeys(_EVENT_KO[e.lower()] for e in ins.get("events", []) if e.lower() in _EVENT_KO))
@@ -922,10 +958,12 @@ def _insight_html(ins: dict, top: bool = True) -> str:
     if ins.get("close"):
         rows += (f'<div class="ri-row ri-close"><div class="ri-lab">🔔 장 마감 반응</div>'
                  f'<div>{_esc(ins["close"]["text"])}</div></div>')
+    nums = "".join(f"<div>{_num_line(x)}</div>" for x in ins.get("numbers") or [])
+    nums = f'<div class="ri-nums">{nums}</div>' if nums else ""
     age = f'<span class="ri-age">{_age_label(insight_age(ins))}</span>'
     head = (f'<div class="ri-top">🧠 최근 발표 해석 · {_esc(ins["when_kst"])} (KST) 발표 {age} · {_esc(" · ".join(keys))}</div>'
             if top else f'<div class="ri-top">{_esc(ins["when_kst"])} (KST) {age} · {_esc(" · ".join(keys))}</div>')
-    return f'<div class="ri">{head}<div class="ri-head">{_esc(ins.get("headline", ""))}</div>{rows}</div>'
+    return f'<div class="ri">{head}{nums}<div class="ri-head">{_esc(ins.get("headline", ""))}</div>{rows}</div>'
 
 
 INSIGHT_FRESH_DAYS = 7  # 이보다 오래된 해석은 맨 위 카드로 보이지 않고 '지난 발표 해석'에만
@@ -966,9 +1004,11 @@ def rate_card(card_key: str, title: str, snap: dict, days: int = 90, spark: pd.S
         if len(spark) > 1:
             if intraday and session:  # 1일: 세션 고정 축 + 전일 종가 점선
                 ref = snap["last"] - chg if base is None else base
-                show_chart(session_chart(spark, spark.iloc[-1] >= ref, *session, base=ref, height=80))
+                show_chart(session_chart(spark, spark.iloc[-1] >= ref, *session, base=ref, height=80,
+                                         unit="%p" if snap["kind"] == "spread" else "%"))
             else:
-                show_chart(mini_chart(spark, spark.iloc[-1] >= spark.iloc[0], days, height=80))
+                show_chart(mini_chart(spark, spark.iloc[-1] >= spark.iloc[0], days, height=80,
+                                      unit="%p" if snap["kind"] == "spread" else "%"))
         elif intraday:
             st.caption("장중 데이터 없음")
     if snap["z"] == snap["z"] and abs(snap["z"]) >= Z_ALERT:
@@ -1348,3 +1388,10 @@ def speech_cards_html(items: list[dict]) -> str:
                    f'<a href="{e(s["link"])}" target="_blank">원문</a></div>'
                    f'<div class="fc-head">{badge}{e(s["headline"])}</div>{topics}{summ}{detail}</div>')
     return "".join(out)
+
+
+# ── 읽는 법: 범례·출처·갱신 주기·주의 문구를 화면에서 걷어 작은 버튼 안으로 ─────────
+def how_to_read(*lines: str, where=None, label: str = "ⓘ 읽는 법") -> None:
+    """화면에는 기준 시각·상태만 남기고 반복되는 설명은 여기로. lines: 한 줄씩 (markdown, 물결은 \\~로)."""
+    with (where or st).popover(label):
+        st.markdown("\n".join(f"- {x}" for x in lines if x))

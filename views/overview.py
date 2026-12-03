@@ -12,7 +12,7 @@ from data.intraday import session_bounds
 from data.market import ALL_ITEMS, fmt_asof, get_snapshot
 from data.news import get_news, load_news_summary
 from data.telegram import load_summary, recent_posts
-from ui import (CONTEXT_CSS, DOWN_COLOR, UP_COLOR, Z_ALERT, context_html, mini_chart, session_chart, render_brief_cards, render_issues,
+from ui import (CONTEXT_CSS, how_to_read, DOWN_COLOR, UP_COLOR, Z_ALERT, context_html, mini_chart, session_chart, render_brief_cards, render_issues,
                 release_board, render_hl_section, render_news, render_post_list, render_release_insights, render_summary, render_views, show_chart)
 
 PERIODS = {"1일": 1, "1주": 7, "1개월": 30, "3개월": 90, "6개월": 180, "1년": 365}  # 1일·1주는 장중 분봉
@@ -62,11 +62,23 @@ def _is_flat(snap: dict) -> bool:
 
 
 # ── 헤더 ─────────────────────────────────────────────
-head_l = st.container()
+head_l, head_r = st.columns([6, 1], vertical_alignment="bottom")
 head_l.title("오늘의 시황")
-head_l.caption(f"조회 시각 {datetime.now():%Y-%m-%d %H:%M} (KST) · 카드 시각은 KST (시각만 = 실시간, '종가' = 공식 마감) · "
-               f"막대 = 1년 최저\\~최고 중 현재 위치 · 차트 색 = 선택 기간 방향 · ⚡ = 평소 하루 변동의 {Z_ALERT:.0f}배 이상 · "
-               "차트 기간은 자산군 줄마다 따로 고름")
+head_l.caption(f"조회 시각 {datetime.now():%Y-%m-%d %H:%M} (KST)")
+how_to_read(
+    "**카드 시각**: 한국 시각. 시각만 = 실시간, '종가' = 공식 마감 · 🟢 = 최근 30분 안 체결",
+    "**막대** = 최근 1년 최저\\~최고 중 현재 위치",
+    "**차트 색** = 선택한 기간 동안의 방향 (상승 빨강 / 하락 파랑) · 기간은 자산군 줄마다 오른쪽에서 따로 고름",
+    f"**⚡·주황 테두리** = 오늘 변화가 평소 하루 변동의 {Z_ALERT:.0f}배 이상",
+    "**🧭 오늘 무엇이 바뀌었나**: 규칙으로 모은 요약 (AI 아님). 시세는 평소 하루 변동 대비 배수, "
+    "새 소식은 지난 24시간, 일정은 앞으로 24시간",
+    "**지표 일정**: 일정·예상·이전 = ForexFactory · 실제치 = BLS·BEA·Census·ISM·ADP 직접(발표 1\\~2분 뒤), "
+    "그 외 Nasdaq 캘린더 · 1분 자동 갱신",
+    "**이슈·리서치 요약**: AI(Claude)가 하루 2회(08:30·16:00) 묶어 요약 · 이슈 막대 = 관련 기사 수 · "
+    "틀리거나 빠진 내용이 있을 수 있어 숫자·판단은 원문 링크로 확인 · 의견은 각 채널 작성자의 것이며 투자 권유가 아님",
+    "" if config.PUBLIC_MODE else "**바이사이드 관점**: 사후 설명·단순 전달은 빼고 논지·시장 반영과의 차이·확인/반증 신호만 · "
+    "'AI 추론' 표시 = 글이 직접 말한 것이 아니라 논지에서 끌어낸 신호",
+    where=head_r)
 
 # ── 아침 시황 (원문 카드, AI 없음): 월~금 한화 · 토 @ehdwl FICC · 일 토요일 것 ──────
 def _esc(text: str) -> str:
@@ -174,7 +186,6 @@ def _today_brief() -> None:
         return
     with st.container(border=True):
         st.markdown("**🧭 오늘 무엇이 바뀌었나**  \n" + "  \n".join(_esc(x) for x in lines))
-        st.caption("규칙으로 모은 요약 (AI 아님) · 시세는 평소 하루 변동 대비 배수 · 새 소식은 지난 24시간 · 일정은 앞으로 24시간(KST)")
 
 
 _today_brief()
@@ -209,18 +220,19 @@ def _cards() -> None:
                          "미니 차트 색은 선택한 차트 기간 동안의 방향",
                 )
                 st.html(context_html(snap))
+                unit = {"rate": "%", "spread": "%p"}.get(snap["kind"], "")  # 차트 오른쪽 최고·최저 라벨 단위
                 intr = intraday.get(key)
                 if intr is not None and len(intr) > 1:  # 1일·1주: 장중
                     if period == "1일":
                         bounds = session_bounds(intr, INTRADAY[key][2])
-                        show_chart(session_chart(intr, snap["chg"] >= 0, *bounds, base=snap["last"] - snap["chg"]))
+                        show_chart(session_chart(intr, snap["chg"] >= 0, *bounds, base=snap["last"] - snap["chg"], unit=unit))
                     else:
-                        show_chart(mini_chart(intr, intr.iloc[-1] >= intr.iloc[0], PERIODS[period]))
+                        show_chart(mini_chart(intr, intr.iloc[-1] >= intr.iloc[0], PERIODS[period], unit=unit))
                 else:
                     days = PERIODS[period] if PERIODS[period] > 7 else 30  # 장중 데이터 없는 카드(국고 3년 등)는 일봉 1개월
                     spark = snap["series"][snap["series"].index >= pd.Timestamp(datetime.now() - timedelta(days=days))]
                     if len(spark) > 1:
-                        show_chart(mini_chart(spark, spark.iloc[-1] >= spark.iloc[0], days))
+                        show_chart(mini_chart(spark, spark.iloc[-1] >= spark.iloc[0], days, unit=unit))
                         if PERIODS[period] <= 7:
                             st.caption("장중 데이터 없음 · 일봉 1개월")
                 if snap["z"] == snap["z"] and abs(snap["z"]) >= Z_ALERT:
@@ -283,8 +295,7 @@ def _week_calendar(impacts: list[str]) -> None:
         )
         fetched = ff_fetched_at()
         st.caption(
-            f"일정·예상·이전: ForexFactory (수신 {fetched:%m/%d %H:%M}) · 실제: CPI·PPI·고용·JOLTS는 BLS 직접(발표 1\\~2분 후), 그 외는 Nasdaq 캘린더 · 1분 자동 갱신"
-            if fetched else "출처: ForexFactory"
+            f"일정 수신 {fetched:%m/%d %H:%M} · 출처·갱신은 맨 위 ⓘ 읽는 법" if fetched else "출처: ForexFactory"
         )
 
 
@@ -341,8 +352,7 @@ st.subheader("🗞️ 오늘의 이슈")
 news_sum = load_news_summary()
 if news_sum and news_sum.get("issues"):
     made = pd.Timestamp(news_sum["generated_at"])
-    st.caption(f"{made:%m/%d %H:%M} 기준 · 최근 {news_sum['window_hours']}시간 기사 {news_sum['article_count']}건을 "
-               "이슈별로 묶음 (막대 = 관련 기사 수) · 하루 2회 08:30·16:00 갱신 · AI 요약이라 원문 링크로 확인")
+    st.caption(f"{made:%m/%d %H:%M} 기준 · 최근 {news_sum['window_hours']}시간 기사 {news_sum['article_count']}건 · AI 요약")
     if (pd.Timestamp.now() - made).total_seconds() > 15 * 3600:
         st.warning("이슈 요약이 오래됐습니다. 맥이 꺼져 있었거나 요약 실행이 실패했을 수 있습니다 (데이터 상태 화면 참고).")
     render_issues(news_sum)
@@ -365,12 +375,10 @@ with st.expander("📮 리서치 코멘트 요약", expanded=True):
         age_h = (pd.Timestamp.now() - made).total_seconds() / 3600
         channels = " · ".join(f"{k} {v}" for k, v in summary.get("channels", {}).items())
         st.caption(f"{made:%m/%d %H:%M} 기준 · 최근 {summary.get('window_hours', 24)}시간 글 "
-                   f"{summary.get('post_count', 0)}개 ({channels}) · 하루 2회 08:30·16:00 갱신")
+                   f"{summary.get('post_count', 0)}개 ({channels}) · AI 요약")
         if age_h > 15:
             st.warning(f"요약이 {age_h:.0f}시간 전 것입니다. 맥이 꺼져 있었거나 요약 실행이 실패했을 수 있습니다 (데이터 상태 화면 참고).")
         render_summary(summary)
-        st.caption("AI(Claude)가 각 채널 글을 묶어 요약한 것으로 틀리거나 빠진 내용이 있을 수 있습니다. "
-                   "숫자·판단은 출처 링크의 원문으로 확인하세요. 의견은 각 채널 작성자의 것이며 투자 권유가 아닙니다.")
     with st.popover("원문 최근 글 보기"):
         with st.spinner("불러오는 중..."):
             posts = recent_posts(24)
@@ -389,13 +397,10 @@ if not config.PUBLIC_MODE:
             made = pd.Timestamp(views["generated_at"])
             channels = " · ".join(f"{k} {v}" for k, v in views.get("channels", {}).items())
             st.caption(f"{made:%m/%d %H:%M} 기준 · 최근 {views.get('window_hours', 24)}시간 글 "
-                       f"{views.get('post_count', 0)}개 ({channels}) · 사후 설명·단순 전달은 빼고 "
-                       "논지·시장 반영과의 차이·확인/반증 신호만 정리")
+                       f"{views.get('post_count', 0)}개 ({channels}) · AI 정리")
             if (pd.Timestamp.now() - made).total_seconds() > 15 * 3600:
                 st.warning("관점 정리가 오래됐습니다. 맥이 꺼져 있었거나 요약 실행이 실패했을 수 있습니다.")
             render_views(views)
-            st.caption("AI(Claude)가 정리한 것으로 원문과 다를 수 있습니다. 'AI 추론' 표시가 붙은 신호는 글이 직접 말한 것이 "
-                       "아니라 논지에서 끌어낸 것입니다. 의견은 각 채널 작성자의 것이며 투자 권유가 아닙니다.")
         with st.popover("원문 최근 글 보기"):
             with st.spinner("불러오는 중..."):
                 bs_posts = recent_posts(24, config.BUYSIDE_CHANNELS)

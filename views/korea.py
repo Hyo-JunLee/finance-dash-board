@@ -224,7 +224,8 @@ with tabs[1]:
         top = top.assign(섹터=[naver_live.sector_of(c, imap, "기타") for c in top["코드"]])
     else:
         top = top.assign(섹터=top["시장"])
-    show_chart(treemap(top.assign(수익률=top["등락률"]), color_range=5, root=f"국내 시가총액 상위 {n}"))
+    show_chart(treemap(top.assign(수익률=top["등락률"]), color_range=5, root=f"국내 시가총액 상위 {n}",
+                       price_col="종가", price_label="현재가" if use_live else "종가", krw=True))
     st.caption(f"{src} · 크기 = 시가총액, 색 = 등락률 · 묶음: "
                + ("네이버 업종 분류 (우선주는 보통주 업종)" if group == "업종" else "KOSPI/KOSDAQ")
                + " · 묶음 타일 수익률은 시총 가중 평균")

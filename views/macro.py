@@ -8,17 +8,19 @@ from data import macro as m
 import config
 from data.econ_calendar import get_macro_releases, refresh_bucket
 from data.surprise import get_surprises
-from ui import (RELEASE_CSS, bar_chart, curve_chart, fedwatch_html, kpi, line_chart, regime_chart, release_board,
+from ui import (RELEASE_CSS, how_to_read, bar_chart, curve_chart, fedwatch_html, kpi, line_chart, regime_chart, release_board,
                 render_release_insights, show_chart)
 
 PERIODS = {"1년": 1, "3년": 3, "5년": 5, "10년": 10}
 
 head_l, head_r = st.columns([3, 1], vertical_alignment="bottom")
 head_l.title("매크로 (미국)")
-head_l.caption(
-    f"조회 시각 {datetime.now():%Y-%m-%d %H:%M} · 경제지표는 FRED(발표 당일 반영, 15분 캐시), "
-    "금리·기대인플레는 재무부 종가+CNBC 실시간, 변동성·달러는 Yahoo"
-)
+head_l.caption(f"조회 시각 {datetime.now():%Y-%m-%d %H:%M}")
+how_to_read(
+    "**출처**: 경제지표 = FRED (발표 당일 반영, 15분 캐시) · 금리·기대인플레 = 재무부 종가 + CNBC 실시간 · 변동성·달러 = Yahoo",
+    "**경기 국면**: 규칙 기반 판단 (AI 아님) · 매달 갱신 (CFNAI는 약 3주 늦게, PCE는 다음 달 말 발표)",
+    "**상회 빨강 / 하회 파랑**은 방향만 뜻하며 좋고 나쁨이 아님 (예: 실업률·물가 상회는 보통 부정적)",
+    where=head_l)
 years = PERIODS[head_r.segmented_control("차트 기간", list(PERIODS), default="3년") or "3년"]
 cutoff = pd.Timestamp.now() - pd.DateOffset(years=years)
 
@@ -81,7 +83,6 @@ def _regime() -> None:
                         f"- 최근 12개월: " + " · ".join(f"{k} {v}개월" for k, v in h["국면"].value_counts().items()))
             if edge:
                 st.caption("성장 축이 0(추세 성장) 바로 옆이라 다음 달 지표에 따라 국면 이름이 바뀌기 쉬움")
-            st.caption("규칙 기반 판단 (AI 아님) · 매달 갱신 (CFNAI는 약 3주 늦게, PCE는 다음 달 말 발표)")
 
 
 def _path_change(today) -> None:
@@ -118,8 +119,9 @@ def _path_change(today) -> None:
         recent = daily[daily.index >= pd.Timestamp(today) - pd.DateOffset(months=3)]
         show_chart(line_chart({f"{d:%y/%m/%d} 회의 후": recent[d].dropna() for d in recent.columns},
                               "고정 회의별 기대 금리 추이 (최근 3개월)", unit="%"))
-    st.caption("각 날짜의 30일 연방기금금리 선물 종가로 그날의 경로를 다시 계산 (위 확률표와 같은 방식, 지연 시세) · "
-               "선이 위로 가면 시장이 금리를 더 높게(인하 기대 축소·인상 기대 확대) 보게 됐다는 뜻")
+    how_to_read(
+        "각 날짜의 30일 연방기금금리 선물 종가로 그날의 경로를 다시 계산 (위 확률표와 같은 방식, 지연 시세)",
+        "선이 위로 가면 시장이 금리를 더 높게(인하 기대 축소·인상 기대 확대) 보게 됐다는 뜻")
 
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -147,8 +149,7 @@ def _fed_comms(today) -> None:
             view = fc.build_statement_view(pick, meetings)
             if view:
                 st.html(fomc_summary_html(view))
-                st.caption(f"출처: [연준 보도자료]({fc.statement_url(pick)}) · 비교는 코드로 단어 단위 (AI 아님) · AI 요약은 "
-                           "새 성명서가 나오면 10분 안에 만들어 텔레그램으로도 보냄 (그 전 회의는 비교만)")
+                st.caption(f"출처: [연준 보도자료]({fc.statement_url(pick)}) · 단어 단위 비교는 코드 (AI 아님)")
             else:
                 st.caption("성명서 원문을 불러오지 못했습니다.")
     with t_speech:
@@ -188,8 +189,11 @@ def _fed_comms(today) -> None:
             show_chart(fig)
         if speeches:
             st.html(speech_cards_html(speeches[:8]))
-            st.caption("출처: 연준 이사회 연설·증언 RSS (이사 = 모두 FOMC 상시 투표권자, 지역 연은 총재는 아직 미포함) · AI가 원문을 "
-                       "읽고 판정, 근거 인용문이 원문에 그대로 있는지 코드로 확인 (확인 안 되면 점수 보류) · 10분마다 새 연설 점검")
+            how_to_read(
+                "**출처**: 연준 이사회 연설·증언 RSS (이사 = 모두 FOMC 상시 투표권자) + 지역 연은 6곳 총재 연설 원고 "
+                "(뉴욕·리치먼드·댈러스·샌프란시스코·클리블랜드·보스턴)",
+                "AI가 원문을 읽고 판정 · 근거 인용문이 원문에 그대로 있는지 코드로 확인 (확인 안 되면 점수 보류)",
+                "10분마다 새 연설 점검 · 원고 없는 패널·인터뷰는 잡히지 않음")
         else:
             st.caption("아직 분석된 연설이 없습니다 (alerts.py가 10분마다 새 연설을 분석).")
 
@@ -265,10 +269,11 @@ def _citi_surprise() -> None:
                 st.dataframe(con[["발표(KST)", "지표", "실제", "예상", "z", "기여"]].style.format({"z": "{:+.1f}", "기여": "{:+.0f}"}),
                              hide_index=True, width="stretch",
                              column_config={"발표(KST)": st.column_config.DatetimeColumn(format="MM/DD")})
-    st.caption(f"계산: 발표마다 (실제 − 예상)을 그 지표의 과거 서프라이즈 표준편차로 나눠 z로 만들고(±3에서 자름), "
-               f"최근 {WINDOW_DAYS}일 z를 반감기 {HALF_LIFE_DAYS}일로 가중 평균 × 100. 실업률·실업수당 청구는 높을수록 "
-               "경기에 나빠 부호를 뒤집음. 성장 = 고용·주택·성장·소비·심리·제조업, 물가 = 물가 지표. "
-               "씨티 지수의 지표 가중치(시장 영향도)는 비공개라 모든 지표를 같은 무게로 둠. 출처: Nasdaq 경제 캘린더")
+    how_to_read(
+        f"**계산**: 발표마다 (실제 − 예상)을 그 지표의 과거 서프라이즈 표준편차로 나눠 z로 만들고(±3에서 자름), "
+        f"최근 {WINDOW_DAYS}일 z를 반감기 {HALF_LIFE_DAYS}일로 가중 평균 × 100",
+        "실업률·실업수당 청구는 높을수록 경기에 나빠 부호를 뒤집음 · 성장 = 고용·주택·성장·소비·심리·제조업, 물가 = 물가 지표",
+        "씨티 지수의 지표 가중치(시장 영향도)는 비공개라 모든 지표를 같은 무게로 둠 · 출처: Nasdaq 경제 캘린더")
 
 
 st.html(RELEASE_CSS)  # 카드 배지·발표 현황 보드 공용 스타일
@@ -325,8 +330,10 @@ def _body() -> None:
         st.markdown("**📊 FOMC 회의별 금리 변경 확률** · CME FedWatch 방식 (30일 연방기금금리 선물로 직접 계산)")
         if fw:
             st.html(fedwatch_html(fw, today, upper.iloc[-1]))
-            st.caption("시장 금리 = 100 − 월물 선물 가격(Yahoo, 지연) · 회의 전후 금리를 그 달 평균에서 풀고, 변화를 25bp 단위 확률로 "
-                       "나눔 · CME 내부 데이터와 소수점 차이가 날 수 있고, 먼 월물은 거래가 적어 덜 정확 · 누적 = 이번 달 시장 금리 대비")
+            how_to_read(
+                "**시장 금리** = 100 − 월물 선물 가격 (Yahoo, 지연) · 회의 전후 금리를 그 달 평균에서 풀고, 변화를 25bp 단위 확률로 나눔",
+                "이번 달에 회의가 있으면 회의 전 금리 = 지금 실효금리(EFFR, FRED 하루 늦게) · **누적** = 지금 실효금리 대비",
+                "CME 내부 데이터와 소수점 차이가 날 수 있고, 먼 월물은 거래가 적어 덜 정확")
         else:
             st.caption(f"연방기금금리 선물을 불러오지 못했습니다: {fw_err[:80] or '데이터 없음'}")
         _path_change(today)
@@ -346,8 +353,9 @@ def _body() -> None:
         from ui import central_bank_html
         try:
             st.html(central_bank_html(policy_rates(), cb_meetings(), today))
-            st.caption("출처: FRED(연준·ECB 예금금리) · 영란은행 통계 · 일본은행 통계(무담보 콜금리 → 0.25%p 단위로 정책 목표 추정) "
-                       "· 한국은행 · 일정은 각 중앙은행 공식 페이지 (결정 발표일, 현지 날짜) · 주요국 국채 금리는 채권 화면 🌍 탭")
+            how_to_read(
+                "**출처**: FRED(연준·ECB 예금금리) · 영란은행 통계 · 일본은행 통계(무담보 콜금리 → 0.25%p 단위로 정책 목표 추정) · 한국은행",
+                "일정은 각 중앙은행 공식 페이지 (결정 발표일, 현지 날짜) · 주요국 국채 금리는 채권 화면 🌍 탭")
         except Exception as e:
             st.caption(f"중앙은행 정보를 불러오지 못했습니다: {str(e)[:80]}")
         _fed_comms(today)
@@ -392,8 +400,9 @@ def _body() -> None:
                 {"근원 상품": clip(m.fred("CUSR0000SACL1E", "yoy")), "주거": clip(m.fred("CUSR0000SAH1", "yoy")),
                  "주거 제외 서비스": clip(m.fred("CUSR0000SASL2RS", "yoy"))},
                 "근원 CPI 구성 (전년비)", unit="%", hline=0))
-        st.caption("3개월 연율 = 최근 3개월 상승률을 1년치로 환산 (연준이 '최근 추세'로 보는 숫자) · 주거 제외 서비스 = "
-                   "CPI 서비스 중 주거비(임대료) 제외, 흔히 '슈퍼코어'에 가까운 개념")
+        how_to_read(
+            "**3개월 연율** = 최근 3개월 상승률을 1년치로 환산 (연준이 '최근 추세'로 보는 숫자)",
+            "**주거 제외 서비스** = CPI 서비스 중 주거비(임대료) 제외, 흔히 '슈퍼코어'에 가까운 개념")
 
     # ── 고용 ─────────────────────────────────────────────
     with tabs[2]:
@@ -434,8 +443,9 @@ def _body() -> None:
         with r:
             show_chart(line_chart({"자발적 이직률": clip(m.fred("JTSQUR"))}, "JOLTS 자발적 이직률 (노동시장 열기)",
                                   unit="%", decimals=1))
-        st.caption("삼 법칙 = 실업률 3개월 평균이 직전 12개월 최저보다 몇 %p 올랐나 (0.5 이상이면 과거 침체와 거의 겹침) · "
-                   "자발적 이직률이 높을수록 일자리를 쉽게 옮긴다는 뜻 = 임금 상승 압력")
+        how_to_read(
+            "**삼 법칙** = 실업률 3개월 평균이 직전 12개월 최저보다 몇 %p 올랐나 (0.5 이상이면 과거 침체와 거의 겹침)",
+            "**자발적 이직률**이 높을수록 일자리를 쉽게 옮긴다는 뜻 = 임금 상승 압력")
 
     # ── 성장·소비 ────────────────────────────────────────
     with tabs[3]:
@@ -544,8 +554,9 @@ def _body() -> None:
                 if not idx.empty:
                     show_chart(line_chart({c: idx[c] for c in ("성장", "물가") if c in idx},
                                           "누적 서프라이즈 (상회 +1 · 하회 −1)", hline=0, decimals=0, height=240))
-            st.caption("누적 서프라이즈: 성장 = 고용·주택·성장·소비·심리·제조업 지표, 물가 = 물가 지표 · 선이 오르면 "
-                       "예상보다 높게 나오는 발표가 이어진다는 뜻 (씨티 서프라이즈 지수의 단순판)")
+            how_to_read(
+                "**누적 서프라이즈**: 성장 = 고용·주택·성장·소비·심리·제조업 지표, 물가 = 물가 지표",
+                "선이 오르면 예상보다 높게 나오는 발표가 이어진다는 뜻 (씨티 서프라이즈 지수의 단순판)")
 
             def _sup_style(df: pd.DataFrame) -> pd.DataFrame:
                 styles = pd.DataFrame("", index=df.index, columns=df.columns)
@@ -559,10 +570,10 @@ def _body() -> None:
             st.dataframe(table.style.apply(_sup_style, axis=None), hide_index=True, width="stretch",
                          height=min(38 + 35 * len(table), 600),
                          column_config={"발표(KST)": st.column_config.DatetimeColumn(format="MM/DD (ddd) HH:mm")})
-        st.caption(
-            "출처: Nasdaq 경제 캘린더 (실제·예상·이전 모두 같은 출처) · 상회 빨강 / 하회 파랑은 방향만 뜻하며 "
-            "좋고 나쁨을 판단하지 않음 (예: 실업률·물가 상회는 보통 부정적) · 주간 균형은 지표 단위가 달라 건수로만 계산"
-        )
+        how_to_read(
+            "**출처**: Nasdaq 경제 캘린더 (실제·예상·이전 모두 같은 출처)",
+            "상회 빨강 / 하회 파랑은 방향만 뜻하며 좋고 나쁨을 판단하지 않음 (예: 실업률·물가 상회는 보통 부정적)",
+            "주간 균형은 지표 단위가 달라 건수로만 계산")
 
 
 _body()

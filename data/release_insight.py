@@ -278,6 +278,18 @@ def add_close(ins: dict, send=None, log=None, channel=None) -> dict:
     return ins
 
 
+def number_lines(group: list[dict]) -> list[str]:
+    """발표 숫자 줄 (발표 속보와 같은 형식, AI 아님). 예: 'ISM 서비스업 PMI 55.8 (예상 54.5 · 이전 54.5) ▲상회 [ISM]'.
+    속보 대상 지표만, 헤드라인 지표 순서."""
+    from data.release_flash import EXTRA, NAME_KO, _blank, _labels, line
+    order = list(NAME_KO)
+    key = lambda r: r["eventName"].strip().lower()
+    rows = sorted([r for r in group if key(r) in TRIGGERS | EXTRA and not _blank(r.get("actual"))],
+                  key=lambda r: order.index(key(r)) if key(r) in order else len(order))
+    labels = _labels(rows)
+    return [line(labels[id(r)], r).removeprefix("• ") for r in rows]
+
+
 def indicator_names(ins: dict) -> str:
     """해석 대상 지표의 한글 이름 (헤드라인 지표 순서, 중복 제거). 예: 'JOLTS 구인건수·ISM 제조업 PMI'."""
     from data.release_flash import NAME_KO
@@ -320,9 +332,10 @@ def load() -> list[dict]:
 
 
 def telegram_text(ins: dict) -> str:
-    """첫 줄 = 지표 이름 굵게 (HTML), 그 아래 한 줄 요약·항목."""
+    """첫 줄(들) = 발표 숫자 굵게 (HTML, 지표가 여러 개면 여러 줄 · 예전 기록은 지표 이름), 그 아래 결론 한 줄·항목."""
     body = "\n".join(f"• {lab}: {ins[k]}" for k, lab in SECTIONS if ins.get(k))
-    return f"<b>{esc(indicator_names(ins))}</b>\n{esc(ins['headline'])}\n\n{esc(body)}"
+    head = "\n".join(f"<b>{esc(x)}</b>" for x in ins.get("numbers") or [indicator_names(ins)])
+    return f"{head}\n{esc(ins['headline'])}\n\n{esc(body)}"
 
 
 def check_and_run(now: datetime | None = None, send=None, log=None, channel=None) -> list[dict]:
@@ -346,7 +359,7 @@ def check_and_run(now: datetime | None = None, send=None, log=None, channel=None
             data, meta = interpret(facts)
             kst = t.astimezone(ZoneInfo("Asia/Seoul"))
             ins = {"slot": key, "when_kst": f"{kst:%m/%d %H:%M}", "created": datetime.now(NY).isoformat(timespec="seconds"),
-                   "events": [r["eventName"].strip() for r in group], **data, "facts": facts, "meta": meta}
+                   "events": [r["eventName"].strip() for r in group], "numbers": number_lines(group), **data, "facts": facts, "meta": meta}
             store = [ins] + [x for x in load() if x["slot"] != key]
             STORE.write_text(json.dumps(store[:60], ensure_ascii=False, indent=1))
             HISTORY.parent.mkdir(exist_ok=True)
