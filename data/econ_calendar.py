@@ -212,12 +212,12 @@ RECENT_INDICATORS = [
 
 
 def _period_label(ts: pd.Timestamp, freq: str) -> str:
-    # 표 폭이 좁아 짧게: 26.08 / 26 Q2 / 09/26(주간)
+    # 읽기 쉽게: 26년 8월 / 26년 2분기 / 11/28 주 (주간 = 그 주의 마지막 날)
     if freq == "M":
-        return ts.strftime("%y.%m")
+        return f"{ts:%y}년 {ts.month}월"
     if freq == "Q":
-        return f"{ts:%y} Q{ts.quarter}"
-    return ts.strftime("%m/%d")
+        return f"{ts:%y}년 {ts.quarter}분기"
+    return f"{ts:%m/%d} 주"
 
 
 def _fmt(v: float, unit: str) -> str:
@@ -327,6 +327,11 @@ def _one(item) -> dict:
         days = fetch_release_dates(sid, s.index[-1].date())
     except Exception:
         days = []
+    if nxt and days and nxt <= days[0]:  # 발표 당일: 방금 끝난 발표 말고 그다음 발표
+        try:
+            nxt = fetch_next_release_date(sid, after=days[0])
+        except Exception:
+            pass
     try:
         flash = _flash(item, s, nxt, days)
     except Exception:

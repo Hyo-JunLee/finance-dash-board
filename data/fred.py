@@ -91,8 +91,9 @@ def get_fred_series(series_id: str) -> pd.Series:
 
 
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
-def fetch_next_release_date(series_id: str) -> date | None:
-    """해당 시계열이 속한 발표(release)의 다음 예정일."""
+def fetch_next_release_date(series_id: str, after: date | None = None) -> date | None:
+    """해당 시계열이 속한 발표(release)의 다음 예정일. after를 주면 그날보다 뒤의 첫 발표일
+    (발표 당일엔 FRED 목록 첫 항목이 방금 끝난 발표라서, 마지막 발표일을 넘겨 건너뜀)."""
     release_id = _get("series/release", series_id=series_id)["releases"][0]["id"]
     today = fred_today()
     dates = _get(
@@ -103,7 +104,8 @@ def fetch_next_release_date(series_id: str) -> date | None:
         include_release_dates_with_no_data="true",
         sort_order="asc",
     )["release_dates"]
-    upcoming = [d["date"] for d in dates if d["date"] >= today.isoformat()]
+    start = (after + timedelta(days=1)) if after and after >= today else today
+    upcoming = [d["date"] for d in dates if d["date"] >= start.isoformat()]
     return date.fromisoformat(upcoming[0]) if upcoming else None
 
 

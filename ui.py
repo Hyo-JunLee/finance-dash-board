@@ -888,16 +888,18 @@ def release_board(df, note: str = "", today=None, dense: bool = False) -> None:
         when, new = _released(latest["발표"], bool(latest.get("_notime", True)), today)
         nxt, dd = _dday(first.get("_next"), today)
         period = " · ".join(dict.fromkeys(g["기준"]))
+        # 오늘의 시황(dense): 지표 이름 밑에 기준 기간과 발표 시각을 함께
+        sub = f"{_esc(period)} 기준" + (f" · {when} 발표" if dense and when != "-" else "")
         name_cell = (f'<div class="rb-name-cell"><div class="rb-name">{_esc(name)}</div>'
-                     f'<div class="rb-sub">{_esc(period)} 기준</div></div>')
-        if dense:  # 좁은 칸: 발표·다음 발표를 한 칸에 위아래로
-            when_cells = (f'<div class="rb-when">{when} {new}<div class="rb-sub">다음 {nxt} {dd}</div></div>')
+                     f'<div class="rb-sub">{sub}</div></div>')
+        if dense:  # 좁은 칸: 발표 시각은 이름 밑에 있으니 여기엔 최근 배지와 다음 발표만
+            when_cells = (f'<div class="rb-when">{new}<div class="rb-sub">다음 {nxt} {dd}</div></div>')
         else:
             when_cells = (f'<div class="rb-when">{when} {new}<div class="rb-sub">발표 (KST)</div></div>'
                           f'<div class="rb-when">{nxt} {dd}<div class="rb-sub">다음 발표</div></div>')
         rows.append(f'<div class="rb-row {row_tone}">{name_cell}<div class="rb-ms">{"".join(measures)}</div>{when_cells}</div>')
     head = ('<div class="rb-head"><div>지표</div><div>결과 · 예상 대비</div>'
-            + ('<div>발표 (KST) · 다음</div>' if dense else '<div>발표</div><div>다음</div>') + '</div>')
+            + ('<div>다음 발표</div>' if dense else '<div>발표</div><div>다음</div>') + '</div>')
     st.html(RELEASE_CSS + f'<div class="rb{" dense" if dense else ""}">{head}{"".join(rows)}</div>')
     warns = df.loc[df["_warn"] != "", ["지표", "_warn"]]
     st.caption(

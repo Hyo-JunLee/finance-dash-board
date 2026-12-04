@@ -33,14 +33,4 @@ if not config.PUBLIC_MODE:  # 공유용 화면에선 숨김 (여럿이 누르면
             st.cache_data.clear()
             st.rerun()
 
-    @st.fragment(run_every="60s")
-    def _claude_usage() -> None:
-        """새로고침 버튼 왼쪽에 Claude 사용량 (개인 화면만)."""
-        from html import escape
-        from data.claude_usage import summary
-        s = summary()
-        if s:
-            st.html("<div style='position:fixed; top:.95rem; right:12.2rem; z-index:999991; font-size:.78rem; "
-                    f"color:rgba(255,255,255,.6)' title='{escape(s[1])}'>🤖 {escape(s[0])}</div>")
-    _claude_usage()
 page.run()

@@ -19,7 +19,7 @@ def _patch(monkeypatch):
 def test_flash_row_before_fred_update(monkeypatch):
     _patch(monkeypatch)
     row = ec._flash(ITEM, S, TODAY, [date(2026, 11, 10)])  # FRED 현재 값은 11/10에 정해짐 → 아직 반영 전
-    assert row["_flash"] and row["최신"] == "0.4%" and row["이전"] == "0.35%" and row["기준"] == "26.11"
+    assert row["_flash"] and row["최신"] == "0.4%" and row["이전"] == "0.35%" and row["기준"] == "26년 11월"
     assert row["서프라이즈"].startswith("▲ 상회") and str(row["발표"]) == "2026-12-10 22:30:00"
 
 
