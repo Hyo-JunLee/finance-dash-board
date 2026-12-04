@@ -24,3 +24,18 @@ def test_night_session_open():
     assert not session_open("k200n", "FUT", pd.Timestamp("2026-12-05 20:00"))  # 토 밤
     assert not session_open("k200n", "FUT", pd.Timestamp("2026-12-07 03:00"))  # 월 새벽 (일요일 세션 없음)
     assert not session_open("k200n", "FUT", pd.Timestamp("2026-12-04 10:00"))  # 낮
+
+
+def test_night_session_falls_back_to_saved(tmp_path, monkeypatch):
+    from data import kis
+    monkeypatch.setattr(kis, "LAST_FILE", tmp_path / "last.json")
+    bars = pd.Series([850.0, 868.85], index=pd.to_datetime(["2026-12-03 18:00", "2026-12-04 06:00"]))
+    good = {"price": 868.85, "chg": 9.85, "pct": 1.15, "base": 859.0, "high": 874.75, "low": 838.25, "volume": 1.0, "name": ""}
+    monkeypatch.setattr(kis, "night_quote", lambda: good)
+    monkeypatch.setattr(kis, "night_intraday", lambda cls="300": bars)
+    assert kis.night_session()[0]["price"] == 868.85          # 정상 응답 → 저장
+    # 주간 마감 후 초기화 상태 (고가 0, 분봉 없음) → 저장된 직전 세션
+    monkeypatch.setattr(kis, "night_quote", lambda: {**good, "price": 813.3, "high": 0.0})
+    monkeypatch.setattr(kis, "night_intraday", lambda cls="300": pd.Series(dtype=float))
+    q, b = kis.night_session()
+    assert q["price"] == 868.85 and b.index[-1] == pd.Timestamp("2026-12-04 06:00")

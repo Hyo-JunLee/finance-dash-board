@@ -655,6 +655,19 @@ def mini_chart(s, up: bool, days: int, height: int = 96, unit: str = ""):
     return fig
 
 
+def brief_chip(text: str) -> str:
+    """시황 원문 숫자 줄('KOSPI 5,241.55pt -5.01%') → 칩. 마지막 +/− 값은 상승 빨강·하락 파랑."""
+    import html
+    head, _, last = text.strip().rpartition(" ")
+    if head and last[:1] in "+-" and any(ch.isdigit() for ch in last):
+        color = UP_COLOR if last[0] == "+" else DOWN_COLOR
+        body = f'{html.escape(head)} <b style="color:{color}">{html.escape(last)}</b>'
+    else:
+        body = html.escape(text)
+    return (f'<span style="display:inline-block;margin:0 .3rem .3rem 0;padding:.12rem .5rem;border-radius:.4rem;'
+            f'background:rgba(255,255,255,.06);font-size:.82rem;white-space:nowrap">{body}</span>')
+
+
 def render_brief_cards(cards: dict, kinds: tuple) -> None:
     """한화 ★ 시황 원문 카드 (종류별 한 칸): 숫자 줄 → 해설 → 원문 링크. 공개 배포에선 해설을 싣지 않는다 (저작권)."""
     import config
@@ -669,7 +682,8 @@ def render_brief_cards(cards: dict, kinds: tuple) -> None:
                 st.markdown(f"**{k}**")
                 st.caption("아직 게시 전")
                 continue
-            st.markdown(f"**{k}**  \n" + "  \n".join(f"`{esc(n)}`" for n in c["numbers"]))
+            st.markdown(f"**{k}**")
+            st.html("".join(brief_chip(n) for n in c["numbers"]))
             if not config.PUBLIC_MODE:
                 st.markdown(f"<small>{esc(c['comment'])}</small>", unsafe_allow_html=True)
             st.caption(f"[원문 · {c['time']:%H:%M}]({c['link']})")
@@ -730,7 +744,7 @@ def index_card(card_key: str, title: str, snap: dict, days: int, spark: pd.Serie
     chg = snap["chg"]
     with st.container(border=True, key=card_key):
         rate = snap.get("kind") == "rate"  # 금리 카드: 값은 %, 변화는 bp
-        st.metric(title, f"{snap['last']:.3f}%" if rate else f"{snap['last']:,.2f}",
+        st.metric(title, f"{snap['last']:.2f}%" if rate else f"{snap['last']:,.2f}",
                   f"{chg * 100:+.1f}bp" if rate else f"{chg:+,.2f} ({snap['pct']:+.2f}%)",
                   delta_color="red" if chg > 0 else "blue" if chg < 0 else "gray",
                   help="1년 범위 막대: 최근 1년 최저\\~최고 중 현재 위치 · 기간 변화는 % · 미니 차트 색은 선택한 기간 동안의 방향")
@@ -889,7 +903,8 @@ def release_board(df, note: str = "", today=None, dense: bool = False) -> None:
         nxt, dd = _dday(first.get("_next"), today)
         period = " · ".join(dict.fromkeys(g["기준"]))
         # 데일리 브리핑(dense): 지표 이름 밑에 기준 기간과 발표 시각을 함께
-        sub = f"{_esc(period)} 기준" + (f" · {when} 발표" if dense and when != "-" else "")
+        nw = '<span style="white-space:nowrap">{}</span>'  # 묶음 단위로만 줄바꿈 ('발/표'처럼 쪼개지지 않게)
+        sub = nw.format(f"{_esc(period)} 기준") + (" · " + nw.format(f"{when} 발표") if dense and when != "-" else "")
         name_cell = (f'<div class="rb-name-cell"><div class="rb-name">{_esc(name)}</div>'
                      f'<div class="rb-sub">{sub}</div></div>')
         if dense:  # 좁은 칸: 발표 시각은 이름 밑에 있으니 여기엔 최근 배지와 다음 발표만

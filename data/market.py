@@ -204,10 +204,8 @@ def _with_kis_night(s: pd.Series) -> tuple[pd.Series, float | None]:
     if not kis.available():
         return s, None
     try:
-        q, bars = kis.night_quote(), kis.night_intraday()
+        q, bars = kis.night_session()
     except Exception:
-        return s, None
-    if bars.empty:
         return s, None
     ts = bars.index[-1]
     start = bars.index[0].normalize()                        # 세션 시작일 (18:00 첫 봉의 날짜)

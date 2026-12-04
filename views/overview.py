@@ -39,7 +39,7 @@ def _fmt_value(snap: dict, key: str) -> str:
         case "spread":
             return f"{v:+.2f}%p"
         case "usd":
-            return f"${v:,.0f}" if key == "btc" else f"${v:,.2f}"
+            return f"${v:,.0f}" if key == "btc" else f"${v:,.3f}" if abs(v) < 10 else f"${v:,.2f}"
         case _:
             return f"{v:,.2f}"
 
@@ -48,7 +48,8 @@ def _fmt_delta(snap: dict) -> str:
     if snap["kind"] in ("rate", "spread"):
         bp = round(snap["chg"] * 100, 1) + 0.0  # 금리는 0.1bp 단위로 본다
         return f"{bp:+.1f}bp" if bp else "0.0bp"
-    d = 4 if abs(snap["last"]) < 10 else 2  # 달러/유로는 소수 넷째 자리
+    small = abs(snap["last"]) < 10
+    d = 4 if small and snap["kind"] == "fx" else 3 if small else 2  # 달러/유로 넷째 자리, 구리($5.523) 셋째 자리
     return f"{snap['chg']:+,.{d}f} ({snap['pct']:+.2f}%)"
 
 
@@ -153,8 +154,8 @@ def _load_intraday(label: str, keys: tuple[str, ...]) -> dict:
             elif src == "naver":
                 out[key] = kr_intraday(sym, label)
             elif src == "kis" and label == "1일":  # 야간선물: 가장 최근 야간 세션 5분봉 (1주는 일봉으로 대신)
-                from data.kis import night_intraday
-                out[key] = night_intraday()
+                from data.kis import night_session
+                out[key] = night_session()[1]
             elif src == "cnbc" and "-" not in sym:
                 out[key] = rates[sym] = cnbc_intraday(sym, label)
         except Exception:
@@ -269,7 +270,7 @@ def _week_calendar(impacts: list[str]) -> None:
         view.insert(view.columns.get_loc("예상"), "실제", view["_key"].map(actuals))
         view[["실제", "예상", "이전"]] = view[["실제", "예상", "이전"]].fillna("-")
         view["중요도"] = view["중요도"].str.split().str[0]  # 아이콘만 표시
-        view["일시(KST)"] = view["일시(KST)"].dt.tz_localize(None)
+        view["일시(KST)"] = view["일시(KST)"].map(lambda t: f"{t:%m/%d}({'월화수목금토일'[t.weekday()]}) {t:%H:%M}")
         view = view.drop(columns=["_impact", "_key"]).reset_index(drop=True)
 
         def _actual_style(df: pd.DataFrame) -> pd.DataFrame:
@@ -289,7 +290,7 @@ def _week_calendar(impacts: list[str]) -> None:
             height=38 + 35 * min(len(view), 14),  # 줄 수에 맞춤 (14줄 넘으면 스크롤)
             column_config={
                 "": st.column_config.TextColumn(width=28, help="✅ 발표 완료"),
-                "일시(KST)": st.column_config.DatetimeColumn(format="MM/DD(ddd) HH:mm", width=108),
+                "일시(KST)": st.column_config.TextColumn(width=108),
                 "지표": st.column_config.TextColumn(width=210),
                 "중요도": st.column_config.TextColumn("", width=30, help="🔴 높음 · 🟠 중간 · 🟡 낮음 · ⚪ 휴일"),
                 "실제": st.column_config.TextColumn(width=58, help="발표 결과 (BLS 지표는 BLS 직접, 그 외 Nasdaq 캘린더). 예상보다 높으면 빨강, 낮으면 파랑"),

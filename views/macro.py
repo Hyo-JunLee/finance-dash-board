@@ -566,10 +566,11 @@ def _body() -> None:
                         styles.at[i, "서프라이즈"] = f"color: {color}; font-weight: 600"
                 return styles
 
-            table = sup[["발표(KST)", "분야", "지표", "실제", "예상", "이전", "서프라이즈"]]
+            table = sup[["발표(KST)", "분야", "지표", "실제", "예상", "이전", "서프라이즈"]].copy()
+            table["발표(KST)"] = table["발표(KST)"].map(lambda t: f"{t:%m/%d}({'월화수목금토일'[t.weekday()]}) {t:%H:%M}")
             st.dataframe(table.style.apply(_sup_style, axis=None), hide_index=True, width="stretch",
                          height=min(38 + 35 * len(table), 600),
-                         column_config={"발표(KST)": st.column_config.DatetimeColumn(format="MM/DD (ddd) HH:mm")})
+                         column_config={"발표(KST)": st.column_config.TextColumn()})
         how_to_read(
             "**출처**: Nasdaq 경제 캘린더 (실제·예상·이전 모두 같은 출처)",
             "상회 빨강 / 하회 파랑은 방향만 뜻하며 좋고 나쁨을 판단하지 않음 (예: 실업률·물가 상회는 보통 부정적)",

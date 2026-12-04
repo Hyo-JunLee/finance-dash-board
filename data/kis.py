@@ -6,6 +6,8 @@
 - 분봉: 선물옵션 분봉(FHKIF03020200). 자정 이후 봉도 세션 시작일 날짜로 오고 시각이 24:00~30:00으로 표기됨
   · 한 번에 최대 102개 → 5분봉은 두 번이면 한 세션(12시간)
 - 접근 토큰: 하루 유효·1분에 한 번만 발급 → 디스크에 저장해 프로세스(대시보드 두 개·알림)끼리 같이 씀
+- 주간장 마감(15:45) ~ 야간 개장(18:00)에는 한투가 야간 데이터를 비움(현재가 = 주간 종가, 고가·저가 0, 분봉 없음)
+  → 정상 응답을 받을 때마다 디스크에 저장하고, 비는 시간엔 저장해 둔 직전 야간 세션을 씀 (night_session)
 """
 import fcntl
 import json
@@ -20,6 +22,7 @@ import streamlit as st
 import config
 
 TOKEN_FILE = config.CACHE_DIR / "kis_token.json"
+LAST_FILE = config.CACHE_DIR / "kis_night_last.json"   # 직전 야간 세션 (시세·5분봉)
 FUT = "101000"           # 코스피200 선물 근월물
 NIGHT = "CM"             # 시장 구분: 야간
 PAGE = 102               # 분봉 한 번 응답 최대 개수
@@ -116,3 +119,33 @@ def night_intraday(cls: str = "300") -> pd.Series:
             return s[~s.index.duplicated()]
         day -= timedelta(days=1)
     return pd.Series(dtype=float)
+
+
+def _save_last(q: dict, bars: pd.Series) -> None:
+    LAST_FILE.write_text(json.dumps({"quote": q, "bars": {t.isoformat(): v for t, v in bars.items()}}))
+
+
+def _load_last() -> tuple[dict, pd.Series] | None:
+    try:
+        d = json.loads(LAST_FILE.read_text())
+    except Exception:
+        return None
+    bars = pd.Series(d["bars"], dtype=float)
+    bars.index = pd.to_datetime(bars.index)
+    return d["quote"], bars.sort_index()
+
+
+def night_session() -> tuple[dict, pd.Series]:
+    """(시세, 5분봉) — 진행 중이거나 가장 최근에 끝난 야간 세션. 한투가 데이터를 비우는 시간(15:45~18:00)엔
+    저장해 둔 직전 세션. 둘 다 없으면 RuntimeError."""
+    try:
+        q, bars = night_quote(), night_intraday()
+        if q["high"] > 0 and not bars.empty:  # 고가 0 = 세션 데이터 초기화 상태
+            _save_last(q, bars)
+            return q, bars
+    except Exception:
+        pass
+    last = _load_last()
+    if last is None or last[1].empty:
+        raise RuntimeError("야간선물 데이터 없음 (주간 마감~야간 개장 사이이고 저장된 직전 세션도 없음)")
+    return last

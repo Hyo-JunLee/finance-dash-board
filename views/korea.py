@@ -187,11 +187,12 @@ def _derivatives_kr() -> None:
     with night_col:  # 코스피200 야간선물 (한투 API, 평일 18:00~06:00) · 기준 = 직전 주간 종가
         night = get_snapshot("k200n")
         if night is None:
-            st.caption("코스피200 야간선물: 한투 API 키가 없거나 불러오지 못했습니다.")
+            st.caption("코스피200 야간선물: 아직 받은 세션이 없습니다 (한투는 주간 마감 15:45~야간 개장 18:00 사이 데이터를 비움) "
+                       "또는 한투 API 키 없음·호출 실패.")
         else:
-            from data.kis import night_intraday
+            from data.kis import night_session
             try:
-                bars = night_intraday()
+                bars = night_session()[1]
             except Exception:
                 bars = pd.Series(dtype=float)
             index_card("kr_k200n", f"{'🟢 ' if night['asof_kind'] == 'live' else ''}{night['label']} · {fmt_asof(night)}",
