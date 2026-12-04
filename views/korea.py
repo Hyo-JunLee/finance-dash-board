@@ -5,8 +5,8 @@ import streamlit as st
 
 import config
 from data import krx, naver_live
-from data.intraday import kr_intraday, session_bounds
-from data.market import SUMMARY_ITEMS, fmt_asof, get_snapshot
+from data.intraday import cnbc_intraday, kr_intraday, session_bounds
+from data.market import ALL_ITEMS, CNBC_KTB, SUMMARY_ITEMS, fmt_asof, get_snapshot
 from data.morning_brief import CLOSING_KINDS, load_closing
 from ui import (CONTEXT_CSS, DOWN_COLOR, UP_COLOR, Z_ALERT, expiry_line, index_card, investor_chart, render_brief_cards,
                 returns_bar, show_chart, treemap)
@@ -104,6 +104,23 @@ def _index_cards() -> None:
                 delta_color="off", delta_arrow="off", delta_description=when, border=True,
                 help=f"KOSPI·KOSDAQ 전 종목 중 상승 종목 비율 (상승 {up:,} · 하락 {down:,} · 보합 {flat:,}). "
                      "지수와 달리 대형주 영향이 없는 시장 폭(breadth) 지표")
+    # 국고채 금리: KRX 지표물 종가(다음 영업일 공개) + 그 사이엔 CNBC 장중 시세 (차트 1일·1주도 CNBC 5분봉)
+    st.caption("**국고채 금리** · KRX 지표물 종가, 당일은 CNBC 장중 시세 (KRX 종가와 최대 1bp 안팎 차이)")
+    for col, key in zip(st.columns(2), ["kr3y", "kr10y"]):
+        snap = get_snapshot(key)
+        with col:
+            if snap is None:
+                st.metric(ALL_ITEMS[key][0], "N/A", help="데이터 수집 실패", border=True)
+                continue
+            spark = None
+            if idx_period in ("1일", "1주"):
+                try:
+                    spark = cnbc_intraday(CNBC_KTB[ALL_ITEMS[key][2]], idx_period)
+                except Exception:
+                    spark = pd.Series(dtype=float)
+            index_card(f"kr_{key}", f"{'🟢 ' if snap['asof_kind'] == 'live' else ''}{snap['label']} · {fmt_asof(snap)}", snap,
+                       INDEX_CHART_DAYS[idx_period], spark=spark,
+                       session=session_bounds(spark, "kr") if idx_period == "1일" else None)
 
 
 
@@ -166,11 +183,26 @@ def _derivatives_kr() -> None:
                    delta_color="off", delta_arrow="off", border=True,
                    help="코스피 200 선물 투자자별 순매수 (네이버, 단위 미표기 — 계약으로 보임). 외국인 선물 순매수는 "
                         "현물 지수 방향과 함께 움직이는 경우가 많아 국내 시장에서 가장 많이 보는 수급 지표")
-    try:
-        h = dv.kr_futures_investors(20)
-        show_chart(investor_chart(h, f"코스피 200 선물 투자자별 순매수 (최근 {len(h)}거래일)"))
-    except Exception as e:
-        st.caption(f"선물 투자자별 이력을 불러오지 못했습니다: {str(e)[:80]}")
+    night_col, hist_col = st.columns([1, 2], vertical_alignment="bottom")
+    with night_col:  # 코스피200 야간선물 (한투 API, 평일 18:00~06:00) · 기준 = 직전 주간 종가
+        night = get_snapshot("k200n")
+        if night is None:
+            st.caption("코스피200 야간선물: 한투 API 키가 없거나 불러오지 못했습니다.")
+        else:
+            from data.kis import night_intraday
+            try:
+                bars = night_intraday()
+            except Exception:
+                bars = pd.Series(dtype=float)
+            index_card("kr_k200n", f"{'🟢 ' if night['asof_kind'] == 'live' else ''}{night['label']} · {fmt_asof(night)}",
+                       night, 1, spark=bars, session=session_bounds(bars, "krnight") if len(bars) else None)
+            st.caption("한국투자증권 API · 18:00~다음 날 06:00 · 등락은 직전 주간 종가 대비")
+    with hist_col:
+        try:
+            h = dv.kr_futures_investors(20)
+            show_chart(investor_chart(h, f"코스피 200 선물 투자자별 순매수 (최근 {len(h)}거래일)"))
+        except Exception as e:
+            st.caption(f"선물 투자자별 이력을 불러오지 못했습니다: {str(e)[:80]}")
     st.markdown("**📅 옵션 만기** · " + expiry_line(markets=("국내", "미국")),
                 help="국내 = 매월 둘째 목요일, 3·6·9·12월은 선물·옵션 동시만기 · 미국 = 셋째 금요일 (휴일 순연은 반영 안 함)")
     st.caption("변동성지수(VKOSPI)는 무료로 받을 수 있는 소스를 찾지 못해 넣지 않았습니다.")

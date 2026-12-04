@@ -16,7 +16,7 @@ from data.rates import get_yield_series
 
 # key: (표시명, 소스, 심볼, 종류)
 # 소스: naver=네이버 증권(국내 지수), yahoo=FDR(Yahoo), ust=재무부 종가+CNBC 실시간, fred=FRED,
-#       spread=미 국채 장단기 금리차(재무부+CNBC), krx=KRX 국고채 지표물 종가(다음 영업일 공개)
+#       spread=미 국채 장단기 금리차(재무부+CNBC), krx=KRX 국고채 지표물 종가(다음 영업일 공개)+CNBC 장중 시세
 # 국내 지수는 Yahoo 일봉이 종종 비거나(NaN) 늦고 FDR의 KRX 소스도 멈춰 있어 네이버 사용
 # 종류: index=지수, fx=환율, rate=금리(%), spread=금리차(%p), usd=달러 가격
 SUMMARY_ITEMS = {
@@ -50,14 +50,25 @@ ASIA_ITEMS = {
 FX_ITEMS = {
     "usdeur": ("달러/유로", "yahoo", "EUR=X", "fx"),  # 1달러당 유로 → 오르면 달러 강세 (원/달러·달러/엔과 같은 방향)
 }
-ALL_ITEMS = {**SUMMARY_ITEMS, **ASIA_ITEMS, **FX_ITEMS}
+# 국내 증시 탭 전용 (알림·수집 대상 아님): 국고 10년
+KR_RATE_ITEMS = {
+    "kr10y": ("국고 10년", "krx", "10Y", "rate"),
+}
+# 코스피200 야간선물 (한투 API, 알림·수집 대상 아님): 일봉은 네이버 주간 선물 종가, 마지막 점만 야간 값
+NIGHT_ITEMS = {
+    "k200n": ("코스피200 야간선물", "kisn", "FUT", "index"),
+}
+ALL_ITEMS = {**SUMMARY_ITEMS, **ASIA_ITEMS, **FX_ITEMS, **KR_RATE_ITEMS, **NIGHT_ITEMS}
+# KRX 국고채 테너 → CNBC 장중 시세 심볼 (KRX 종가는 다음 영업일에야 공개 → 그 사이엔 CNBC 값)
+# CNBC 하루 마지막 값과 KRX 종가 차이는 최근 2주 최대 1bp (2026-12-04 비교)
+CNBC_KTB = {"3Y": "KR3YT=RR", "10Y": "KR10YT=RR"}
 
 
 @st.cache_data(ttl=config.TTL_PRICE, show_spinner=False)
 def get_price_series(source: str, symbol: str, days: int = 400) -> pd.Series:
     """종가 시계열 (최근 days일). 실패 시 빈 Series."""
     start = date.today() - timedelta(days=days)
-    if source == "naver":
+    if source in ("naver", "kisn"):
         return _naver_daily(symbol, days)
     if source == "ust":
         return get_yield_series(symbol, start)
@@ -116,7 +127,7 @@ CLOSE_TIMES = {
     "spx": ("16:00", "America/New_York"), "ndx": ("16:00", "America/New_York"),
     "us2y": ("15:30", "America/New_York"), "us10y": ("15:30", "America/New_York"),
     "us30y": ("15:30", "America/New_York"),
-    "us2s10s": ("15:30", "America/New_York"), "kr3y": ("15:30", "Asia/Seoul"),
+    "us2s10s": ("15:30", "America/New_York"), "kr3y": ("15:30", "Asia/Seoul"), "kr10y": ("15:30", "Asia/Seoul"),
     "vix": ("16:15", "America/New_York"),
     "nikkei": ("15:30", "Asia/Tokyo"), "twii": ("13:30", "Asia/Taipei"), "hsi": ("16:00", "Asia/Hong_Kong"),
 }
@@ -153,6 +164,51 @@ def get_cnbc_futures_last() -> dict[str, tuple[float, pd.Timestamp]]:
         except (KeyError, TypeError, ValueError):
             continue
     return out
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def get_cnbc_ktb() -> dict[str, tuple[float, pd.Timestamp, float]]:
+    """국고채 CNBC 시세 {KRX 테너: (금리%, 시각 KST, CNBC 전일 종가)}."""
+    from data.rates import _cnbc_raw
+    back = {v: k for k, v in CNBC_KTB.items()}
+    out = {}
+    for q in _cnbc_raw(tuple(CNBC_KTB.values())):
+        try:
+            out[back[q["symbol"]]] = (float(str(q["last"]).rstrip("%")),
+                                      pd.Timestamp(q["last_time"]).tz_convert("Asia/Seoul").tz_localize(None),
+                                      float(str(q["previous_day_closing"]).rstrip("%")))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def _with_ktb_live(s: pd.Series, tenor: str) -> pd.Series:
+    """KRX 종가에 아직 없는 날이면 CNBC 최신값(시각 포함)을 붙인다. KRX가 그날 종가를 공개하면 KRX 그대로."""
+    try:
+        live = get_cnbc_ktb().get(tenor)
+    except Exception:
+        return s
+    if not live or live[1].date() <= s.index[-1].date():
+        return s
+    return pd.concat([s, pd.Series([live[0]], index=[live[1]])])
+
+
+def _with_kis_night(s: pd.Series) -> tuple[pd.Series, float | None]:
+    """주간 일봉에 야간 세션 값(마지막 분봉 시각)을 붙인다. 그 세션 시작일 이후 주간 일봉은 빼서 순서가 꼬이지 않게.
+    반환: (시계열, 기준가=직전 주간 종가). 한투 키가 없거나 실패하면 (s, None)."""
+    from data import kis
+    if not kis.available():
+        return s, None
+    try:
+        q, bars = kis.night_quote(), kis.night_intraday()
+    except Exception:
+        return s, None
+    if bars.empty:
+        return s, None
+    ts = bars.index[-1]
+    start = bars.index[0].normalize()                        # 세션 시작일 (18:00 첫 봉의 날짜)
+    base = s[s.index <= start]
+    return pd.concat([base, pd.Series([q["price"]], index=[ts])]), q["base"]
 
 
 def _with_live(s: pd.Series, symbol: str) -> pd.Series:
@@ -216,12 +272,20 @@ def get_snapshot(key: str) -> dict | None:
         s = _with_live(s, symbol)
     elif source == "naver" and len(s):
         s = _with_naver_live(s, symbol)
+    elif source == "krx" and len(s):
+        s = _with_ktb_live(s, symbol)
+    elif source == "kisn":
+        s, night_base = _with_kis_night(s)
+        if night_base is None:
+            return None
     if len(s) < 2:
         return None
     last, prev = float(s.iloc[-1]), float(s.iloc[-2])
     live_prev = _cnbc_prev(source, symbol, s.index[-1])
     if live_prev is not None:  # 실시간 금리는 같은 출처(CNBC) 전일 종가 대비
         prev = live_prev
+    if source == "kisn":  # 야간선물은 직전 주간 종가(기준가) 대비
+        prev = night_base
     asof, asof_kind = _asof(key, symbol, s.index[-1])
     return {
         "key": key,
@@ -239,8 +303,13 @@ def get_snapshot(key: str) -> dict | None:
 
 def _cnbc_prev(source: str, symbol: str, last_ts: pd.Timestamp) -> float | None:
     """마지막 점이 CNBC 실시간 값(시각 포함)이면 CNBC 자체 전일 종가. 아니면 None(종가끼리 비교)."""
-    if source not in ("ust", "spread") or (last_ts.hour, last_ts.minute, last_ts.second) == (0, 0, 0):
+    if source not in ("ust", "spread", "krx") or (last_ts.hour, last_ts.minute, last_ts.second) == (0, 0, 0):
         return None
+    if source == "krx":  # KRX 종가와 최대 1bp 차이 → 등락은 같은 출처(CNBC)끼리
+        try:
+            return get_cnbc_ktb()[symbol][2]
+        except Exception:
+            return None
     from data.rates import TENORS, get_cnbc_prev_close
     try:
         prev = get_cnbc_prev_close()
@@ -279,7 +348,7 @@ def card_context(s: pd.Series, kind: str, chg: float) -> dict:
     return {"range": (lo, hi, pos), "z": z, "periods": periods}
 
 
-KR_SESSION = ("kospi", "kosdaq", "kospi200")          # 평일 09:00~15:30 KST
+KR_SESSION = ("kospi", "kosdaq", "kospi200", "kr3y", "kr10y")  # 평일 09:00~15:30 KST (국고채 CNBC 시세 포함)
 # 아시아 지수 정규장 (한국 시각, 점심 휴장 포함 구간): 니케이 09:00~15:30, 대만 10:00~14:30, 항셍 10:30~17:10(종가 동시호가)
 ASIA_SESSION = {"nikkei": ("09:00", "15:30"), "twii": ("10:00", "14:30"), "hsi": ("10:30", "17:10")}
 CME_FUTURES = {"ES=F", "NQ=F", "CL=F", "GC=F", "DX-Y.NYB"}  # 일~금 18:00~17:00 ET (매일 17~18시 휴장)
@@ -289,6 +358,9 @@ def session_open(key: str, symbol: str, now: pd.Timestamp | None = None) -> bool
     """지금 그 시장의 거래 시간인가 (KST naive now). '최근 30분 안 체결'만 보면 마감 직후 30분간 장중으로 보이므로
     정규 거래 시간이 있는 시장은 시간도 함께 본다. 휴장일(공휴일)은 마지막 체결 시각이 오래돼 걸러진다."""
     now = now if now is not None else pd.Timestamp.now()
+    if key == "k200n":  # 야간선물: 월~금 18:00 ~ 다음 날 06:00
+        start = now - pd.Timedelta(hours=18)                      # 세션 시작일 기준으로 옮김
+        return start.weekday() < 5 and (now.hour >= 18 or now.hour < 6)
     if key in KR_SESSION:
         hm = now.hour * 60 + now.minute
         return now.weekday() < 5 and 9 * 60 <= hm < 15 * 60 + 30
@@ -318,7 +390,7 @@ def _asof(key: str, symbol: str, ts: pd.Timestamp) -> tuple[pd.Timestamp, str]:
 
 
 ASOF_SUFFIX = {"live": "", "close": " 종가", "last": " 마지막 체결", "date": ""}
-DATE_ONLY_CLOSE = {"kr3y"}  # KRX 국고채: 다음 영업일 공개, 15:30 종가 고정이라 날짜만
+DATE_ONLY_CLOSE = {"kr3y", "kr10y"}  # KRX 국고채: 다음 영업일 공개, 15:30 종가 고정이라 날짜만
 
 
 def fmt_asof(snap: dict) -> str:

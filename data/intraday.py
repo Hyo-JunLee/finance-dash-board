@@ -105,6 +105,9 @@ def session_bounds(s: pd.Series, market: str) -> tuple[pd.Timestamp, pd.Timestam
     if market == "kr":
         d = last.normalize()
         return d + pd.Timedelta(hours=9), d + pd.Timedelta(hours=15, minutes=30)
+    if market == "krnight":  # 코스피200 야간선물 18:00 ~ 다음 날 06:00
+        start = (last - pd.Timedelta(hours=6, minutes=1)).normalize() + pd.Timedelta(hours=18)  # 06:00 마지막 봉도 전날 세션
+        return start, start + pd.Timedelta(hours=12)
     ny = last.tz_localize(KST).tz_convert("America/New_York")
     if market == "vix":  # VIX는 정규장 전 시간외부터: 03:15~16:15 ET
         day = ny.normalize()

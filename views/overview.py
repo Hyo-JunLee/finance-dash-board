@@ -16,7 +16,7 @@ from ui import (CONTEXT_CSS, how_to_read, DOWN_COLOR, UP_COLOR, Z_ALERT, context
                 release_board, render_hl_section, render_news, render_post_list, render_release_insights, render_summary, render_views, show_chart)
 
 PERIODS = {"1일": 1, "1주": 7, "1개월": 30, "3개월": 90, "6개월": 180, "1년": 365}  # 1일·1주는 장중 분봉
-# 카드별 장중 데이터 (출처, 심볼, 1일 가로축 세션). 국고 3년은 장중 데이터가 없어 일봉으로 대신
+# 카드별 장중 데이터 (출처, 심볼, 1일 가로축 세션). 국고 3년은 CNBC 5분봉
 INTRADAY = {
     "kospi": ("naver", "KOSPI", "kr"), "kosdaq": ("naver", "KOSDAQ", "kr"),
     "spx": ("yahoo", "^GSPC", "us"), "ndx": ("yahoo", "^IXIC", "us"), "vix": ("yahoo", "^VIX", "vix"),
@@ -25,6 +25,7 @@ INTRADAY = {
     "usdjpy": ("yahoo", "JPY=X", "fut"), "usdeur": ("yahoo", "EUR=X", "fut"),
     "btc": ("yahoo", "BTC-USD", "24h"),
     "us2y": ("cnbc", "US2Y", "fut"), "us10y": ("cnbc", "US10Y", "fut"), "us2s10s": ("cnbc", "US10Y-US2Y", "fut"),
+    "kr3y": ("cnbc", "KR3YT=RR", "kr"), "k200n": ("kis", "night", "krnight"),
 }
 
 
@@ -124,7 +125,7 @@ if is_weekend():  # 주말: 아침 시황 아래에 24시간 시세 (하이퍼�
 # ── 요약 카드 (자산군별) ─────────────────────────────
 CARD_ROWS = [
     ("주식", ["kospi", "kosdaq", "spx", "ndx"]),
-    ("미국 지수 선물·변동성 (선물은 거의 24시간 거래 · 한국 낮에 보는 오늘 밤 미국장 분위기)", ["es", "nq", "vix"]),
+    ("지수 선물·변동성 (미국 선물은 거의 24시간 · 코스피200 야간선물 18:00~06:00 → 밤사이 다음 장 분위기)", ["es", "nq", "k200n", "vix"]),
     ("금리", ["us2y", "us10y", "us2s10s", "kr3y"]),
     ("환율 (모두 1달러 기준 → 오르면 달러 강세 · 원/달러만 내리면 원화 고유 강세)", ["usdkrw", "dxy", "usdjpy", "usdeur"]),
     ("원자재·크립토", ["wti", "gold", "btc"]),
@@ -151,6 +152,9 @@ def _load_intraday(label: str, keys: tuple[str, ...]) -> dict:
                 out[key] = yh[sym]
             elif src == "naver":
                 out[key] = kr_intraday(sym, label)
+            elif src == "kis" and label == "1일":  # 야간선물: 가장 최근 야간 세션 5분봉 (1주는 일봉으로 대신)
+                from data.kis import night_intraday
+                out[key] = night_intraday()
             elif src == "cnbc" and "-" not in sym:
                 out[key] = rates[sym] = cnbc_intraday(sym, label)
         except Exception:
@@ -229,7 +233,7 @@ def _cards() -> None:
                     else:
                         show_chart(mini_chart(intr, intr.iloc[-1] >= intr.iloc[0], PERIODS[period], unit=unit))
                 else:
-                    days = PERIODS[period] if PERIODS[period] > 7 else 30  # 장중 데이터 없는 카드(국고 3년 등)는 일봉 1개월
+                    days = PERIODS[period] if PERIODS[period] > 7 else 30  # 장중 데이터를 못 받은 카드는 일봉 1개월
                     spark = snap["series"][snap["series"].index >= pd.Timestamp(datetime.now() - timedelta(days=days))]
                     if len(spark) > 1:
                         show_chart(mini_chart(spark, spark.iloc[-1] >= spark.iloc[0], days, unit=unit))
