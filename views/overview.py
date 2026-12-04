@@ -21,7 +21,7 @@ INTRADAY = {
     "kospi": ("naver", "KOSPI", "kr"), "kosdaq": ("naver", "KOSDAQ", "kr"),
     "spx": ("yahoo", "^GSPC", "us"), "ndx": ("yahoo", "^IXIC", "us"), "vix": ("yahoo", "^VIX", "vix"),
     "es": ("yahoo", "ES=F", "fut"), "nq": ("yahoo", "NQ=F", "fut"), "wti": ("yahoo", "CL=F", "fut"),
-    "gold": ("yahoo", "GC=F", "fut"), "dxy": ("yahoo", "DX-Y.NYB", "fut"), "usdkrw": ("yahoo", "KRW=X", "fut"),
+    "gold": ("yahoo", "GC=F", "fut"), "copper": ("yahoo", "HG=F", "fut"), "dxy": ("yahoo", "DX-Y.NYB", "fut"), "usdkrw": ("yahoo", "KRW=X", "fut"),
     "usdjpy": ("yahoo", "JPY=X", "fut"), "usdeur": ("yahoo", "EUR=X", "fut"),
     "btc": ("yahoo", "BTC-USD", "24h"),
     "us2y": ("cnbc", "US2Y", "fut"), "us10y": ("cnbc", "US10Y", "fut"), "us2s10s": ("cnbc", "US10Y-US2Y", "fut"),
@@ -128,7 +128,7 @@ CARD_ROWS = [
     ("지수 선물·변동성 (미국 선물은 거의 24시간 · 코스피200 야간선물 18:00~06:00 → 밤사이 다음 장 분위기)", ["es", "nq", "k200n", "vix"]),
     ("금리", ["us2y", "us10y", "us2s10s", "kr3y"]),
     ("환율 (모두 1달러 기준 → 오르면 달러 강세 · 원/달러만 내리면 원화 고유 강세)", ["usdkrw", "dxy", "usdjpy", "usdeur"]),
-    ("원자재·크립토", ["wti", "gold", "btc"]),
+    ("원자재·크립토 (구리 = 경기·제조업 수요 지표, 달러/파운드)", ["wti", "gold", "copper", "btc"]),
 ]
 
 with st.spinner("시세 불러오는 중..."):

@@ -43,7 +43,7 @@ ROLLING_24H = {"BTC-USD"}             # 24시간·365일 → 1일 = 최근 24시
 
 
 # Yahoo 티커 → CNBC 심볼 (같은 근월물: 2026-12-04 계약월·전일 종가 일치 확인)
-CNBC_FUTURES = {"ES=F": "@SP.1", "NQ=F": "@ND.1", "GC=F": "@GC.1", "CL=F": "@CL.1"}
+CNBC_FUTURES = {"ES=F": "@SP.1", "NQ=F": "@ND.1", "GC=F": "@GC.1", "CL=F": "@CL.1", "HG=F": "@HG.1"}
 
 
 @st.cache_data(ttl=120, show_spinner=False)

@@ -58,7 +58,11 @@ KR_RATE_ITEMS = {
 NIGHT_ITEMS = {
     "k200n": ("코스피200 야간선물", "kisn", "FUT", "index"),
 }
-ALL_ITEMS = {**SUMMARY_ITEMS, **ASIA_ITEMS, **FX_ITEMS, **KR_RATE_ITEMS, **NIGHT_ITEMS}
+# 데일리 브리핑 원자재 줄 전용 (알림·수집 대상 아님): 구리 = 경기·제조업·중국 수요 지표 (COMEX, 달러/파운드)
+COMMODITY_ITEMS = {
+    "copper": ("구리", "yahoo", "HG=F", "usd"),
+}
+ALL_ITEMS = {**SUMMARY_ITEMS, **COMMODITY_ITEMS, **ASIA_ITEMS, **FX_ITEMS, **KR_RATE_ITEMS, **NIGHT_ITEMS}
 # KRX 국고채 테너 → CNBC 장중 시세 심볼 (KRX 종가는 다음 영업일에야 공개 → 그 사이엔 CNBC 값)
 # CNBC 하루 마지막 값과 KRX 종가 차이는 최근 2주 최대 1bp (2026-12-04 비교)
 CNBC_KTB = {"3Y": "KR3YT=RR", "10Y": "KR10YT=RR"}
@@ -132,7 +136,7 @@ CLOSE_TIMES = {
     "nikkei": ("15:30", "Asia/Tokyo"), "twii": ("13:30", "Asia/Taipei"), "hsi": ("16:00", "Asia/Hong_Kong"),
 }
 # 24시간·선물(환율·비트코인·WTI·금)은 정해진 마감이 없어 '마지막 체결 시각'을 쓴다
-SESSIONLESS = {"KRW=X", "JPY=X", "EUR=X", "BTC-USD", "CL=F", "GC=F", "DX-Y.NYB", "ES=F", "NQ=F"}
+SESSIONLESS = {"KRW=X", "JPY=X", "EUR=X", "BTC-USD", "CL=F", "GC=F", "HG=F", "DX-Y.NYB", "ES=F", "NQ=F"}
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -351,7 +355,7 @@ def card_context(s: pd.Series, kind: str, chg: float) -> dict:
 KR_SESSION = ("kospi", "kosdaq", "kospi200", "kr3y", "kr10y")  # 평일 09:00~15:30 KST (국고채 CNBC 시세 포함)
 # 아시아 지수 정규장 (한국 시각, 점심 휴장 포함 구간): 니케이 09:00~15:30, 대만 10:00~14:30, 항셍 10:30~17:10(종가 동시호가)
 ASIA_SESSION = {"nikkei": ("09:00", "15:30"), "twii": ("10:00", "14:30"), "hsi": ("10:30", "17:10")}
-CME_FUTURES = {"ES=F", "NQ=F", "CL=F", "GC=F", "DX-Y.NYB"}  # 일~금 18:00~17:00 ET (매일 17~18시 휴장)
+CME_FUTURES = {"ES=F", "NQ=F", "CL=F", "GC=F", "HG=F", "DX-Y.NYB"}  # 일~금 18:00~17:00 ET (매일 17~18시 휴장)
 
 
 def session_open(key: str, symbol: str, now: pd.Timestamp | None = None) -> bool:
