@@ -51,6 +51,11 @@ OTHER_KO = {
     "ism non-manufacturing new orders": "ISM 서비스업 신규주문", "michigan consumer expectations": "미시간대 기대지수",
     "michigan current conditions": "미시간대 현재여건", "atlanta fed gdpnow": "애틀랜타 연은 GDPNow",
     "crude oil inventories": "원유 재고", "natural gas storage": "천연가스 재고",
+    "fed interest rate decision": "연준 기준금리 (상단)", "fomc statement": "FOMC 성명서",
+    "fomc press conference": "FOMC 기자회견", "fomc economic projections": "FOMC 경제전망",
+    "interest rate projection - current": "점도표 올해 말", "interest rate projection - 1st yr": "점도표 내년 말",
+    "interest rate projection - 2nd yr": "점도표 2년 뒤", "interest rate projection - 3rd yr": "점도표 3년 뒤",
+    "interest rate projection - longer": "점도표 장기",
 }
 
 

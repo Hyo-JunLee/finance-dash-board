@@ -102,7 +102,8 @@ def _releases_near(now: pd.Timestamp) -> list[str]:
         kst = at.tz_convert("Asia/Seoul")
         line = f"{kst:%H:%M} {labels[id(r)]} {actual}" + (f" (예상 {cons})" if cons else "")
         name = r["eventName"].strip().lower()
-        rank = 0 if name in TRIGGERS else 1 if name in NAME_KO else 2  # 헤드라인 → 속보 대상(임금 등) → 나머지
+        rank = (0 if name in TRIGGERS or name == "fed interest rate decision"   # 헤드라인·FOMC 결정
+                else 1 if name in NAME_KO else 2)                                # → 속보 대상(임금 등) → 나머지
         out.append((rank, line))
     return [line for _, line in sorted(out, key=lambda x: x[0])[:3]]
 

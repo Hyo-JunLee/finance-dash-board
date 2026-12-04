@@ -182,6 +182,7 @@ STMT_SYSTEM = """너는 미국 연준을 담당하는 채권 이코노미스트�
 규칙
 - 한국어 개조식 문체. 모든 문장은 "~음.", "~함.", "~임.", "~됨." 처럼 명사형으로 끝낸다. 경어체(~습니다, ~요) 금지.
   예: "물가 판단 문구가 '완화'에서 '여전히 높음'으로 바뀜." "추가 인상 가능성을 열어 둔 매파적 변화로 읽힘."
+- "~할 필요가 있음", "~에 주목할 필요가 있음" 같은 정해진 마무리 문장을 쓰지 않는다. 다음에 볼 것은 이름만 짧게.
 - 바뀐 문장 목록·표결·성명서 전문만 근거로 쓴다. 입력에 없는 숫자·사실(시장 반응, 다른 지표 등)을 만들지 않는다.
 - 전문 용어는 풀어서 쓴다(예: '점진적 조정' → 금리를 천천히 움직이겠다는 뜻).
 - 각 포인트의 before/after에는 바뀐 영어 표현을 원문에서 글자 그대로 짧게 옮긴다(각 2~15단어).
@@ -359,6 +360,79 @@ def check_statement(meetings: list[date], send=None, log=None, now: datetime | N
     return ai
 
 
+# ── 1-2) FOMC 시장 반응 (코드 계산, AI 없음) ─────────────────
+# 구간: 회의 전 24시간(전날 14:00 → 결정 5분 전, 사전 포지셔닝) · 성명서 30분(13:55 → 14:25, 기자회견 전 순수 반응)
+#       · 기자회견까지(13:55 → 15:30). 기자회견(14:30~15:30경)이 성명서 첫 반응을 뒤집는 경우가 많아 둘을 나눠 보여 줌
+REACTION_STORE = config.CACHE_DIR / "fomc_reaction.json"
+REACTION_READY = (15, 35)   # 미 동부: 기자회견이 끝난 뒤 보냄
+REACTION_SHORT = {"미 2년물": "2년", "미 10년물": "10년", "달러인덱스": "달러", "S&P 500 선물": "S&P 선물",
+                  "나스닥100 선물": "나스닥 선물"}
+
+
+def _short(lines: list[str]) -> str:
+    """market_reaction 줄('- 미 2년물: 4.800% → 4.850% (+5.0bp)') → '2년 +5.0bp · …'."""
+    out = []
+    for x in lines:
+        m = re.match(r"- (.+?): .* \(([^)]+)\)$", x)
+        if m:
+            out.append(f"{REACTION_SHORT.get(m.group(1), m.group(1))} {m.group(2)}")
+    return " · ".join(out)
+
+
+def fomc_reaction(d: date) -> dict:
+    """회의일 d의 세 구간 반응 {구간 이름: '2년 -3.1bp · …'} (못 구한 구간은 빠짐)."""
+    from data.release_insight import market_reaction
+    t = datetime(d.year, d.month, d.day, 14, 0, tzinfo=NY)
+    prev = t - timedelta(days=1)  # 회의 결정일은 수요일 → 전날(화) 같은 시각
+    windows = {
+        "회의 전 24시간": market_reaction(prev + timedelta(minutes=5), until=t - timedelta(minutes=5)),
+        "성명서 30분": market_reaction(t, minutes=25),
+        "기자회견까지": market_reaction(t, until=t + timedelta(minutes=90)),
+    }
+    return {k: _short(v) for k, v in windows.items() if _short(v)}
+
+
+def reaction_telegram(d: date, r: dict) -> str:
+    t = datetime(d.year, d.month, d.day, 14, 0, tzinfo=NY)
+    k = lambda x: x.astimezone(KST).strftime("%H:%M")  # noqa: E731
+    spans = {"회의 전 24시간": f"전날 {k(t)} → {k(t - timedelta(minutes=5))}",
+             "성명서 30분": f"{k(t - timedelta(minutes=5))} → {k(t + timedelta(minutes=25))}",
+             "기자회견까지": f"{k(t - timedelta(minutes=5))} → {k(t + timedelta(minutes=90))}"}
+    lines = [f"<b>🏛️ FOMC 시장 반응 ({d:%m/%d} 결정 · 한국 시각)</b>"]
+    for name, text in r.items():
+        lines.append(f"• {name} ({spans[name]}): {html.escape(text)}")
+    lines.append("<i>회의 전 = 결정 전 미리 들어온 베팅 · 성명서 = 기자회견 전 첫 반응 · 기자회견까지 = 최종 소화</i>")
+    return "\n".join(lines)
+
+
+def check_reaction(meetings: list[date], send=None, log=None, now: datetime | None = None, channel=None) -> dict | None:
+    """가장 최근 회의의 시장 반응을 기자회견이 끝난 뒤(15:35 ET~다음 날) 한 번 보낸다 (alerts.py가 10분마다)."""
+    now = (now or datetime.now(KST)).astimezone(NY)
+    done = released_meetings(meetings, now)
+    if not done:
+        return None
+    d = done[-1]
+    ready = datetime(d.year, d.month, d.day, *REACTION_READY, tzinfo=NY)
+    if not (ready <= now <= ready + timedelta(hours=20)):  # 맥이 잠들었다 깨도 다음 날 오전(미 동부)까지는 보냄
+        return None
+    store = _load(REACTION_STORE, {})
+    if d.isoformat() in store:
+        return None
+    r = fomc_reaction(d)
+    if not r:
+        return None  # 시세를 못 받음 → 다음 점검
+    store[d.isoformat()] = r
+    REACTION_STORE.write_text(json.dumps(store, ensure_ascii=False, indent=1))
+    text = reaction_telegram(d, r)
+    if log:
+        log.info(f"[FOMC 시장 반응] {d} · {len(r)}개 구간")
+    if send:
+        send(text)
+    if channel:
+        channel(text)
+    return r
+
+
 # ── 2) 연준 인사 발언 ──────────────────────────────────
 def parse_feed(xml: str) -> list[dict]:
     out = []
@@ -432,6 +506,7 @@ SPEECH_SYSTEM = """너는 미국 연준을 담당하는 채권 이코노미스�
 규칙
 - 한국어 개조식 문체. 모든 문장은 "~음.", "~함.", "~임.", "~됨." 처럼 명사형으로 끝낸다. 경어체(~습니다, ~요) 금지.
   예: "물가 둔화가 아직 충분하지 않다고 봄." "당분간 금리를 유지하자는 쪽으로 읽힘."
+- "~할 필요가 있음", "~에 주목할 필요가 있음" 같은 정해진 마무리 문장을 쓰지 않는다. 다음에 볼 것은 이름만 짧게.
 - 원문에 있는 내용만 쓴다. 숫자는 원문 숫자만. 연사의 견해로 전달하고 단정하지 않는다. 일반론보다 연사가 실제로 든 근거·수치를 우선한다.
 - 금리·물가·고용·성장 같은 통화정책 내용이 거의 없으면(은행 감독, AI·결제 기술, 인사말 등) policy_relevant=false 로 두고
   stance는 0, topics는 빈 목록, summary 1~2줄로 무엇에 관한 연설인지만, implication은 빈 문자열.

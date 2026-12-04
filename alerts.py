@@ -146,6 +146,7 @@ def main() -> int:
         from data import fed_comms
         from data.macro_regime import fomc_meetings
         fed_comms.check_statement(fomc_meetings(), send=send if telegram else None, log=log, channel=channel)
+        fed_comms.check_reaction(fomc_meetings(), send=send if telegram else None, log=log, channel=channel)
         fed_comms.check_speeches(send=send if telegram else None, log=log, channel=channel)
     except Exception as e:
         log.exception(f"연준 커뮤니케이션 점검 실패: {e}")
