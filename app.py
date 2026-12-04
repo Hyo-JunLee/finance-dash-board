@@ -1,9 +1,9 @@
-"""시황 대시보드 진입점. 실행: streamlit run app.py"""
+"""Macro Desk 진입점. 실행: streamlit run app.py"""
 import streamlit as st
 
 import config
 
-st.set_page_config(page_title="시황 대시보드", page_icon="📈", layout="wide")
+st.set_page_config(page_title="Macro Desk", page_icon="📈", layout="wide")
 # 카드 숫자가 좁은 화면에서 '5,064…'처럼 잘리지 않게 화면 폭에 맞춰 줄어들게
 # 상단 메뉴 아래 기본 여백(약 6rem)을 줄여 첫 화면에 더 많이 보이게
 st.html("<style>[data-testid='stMetricValue'] { font-size: clamp(1.35rem, 2.1vw, 2.25rem); }"

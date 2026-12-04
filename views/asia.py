@@ -138,8 +138,8 @@ def _board() -> None:
                    + (" · 1주는 밤사이 24시간 상품의 움직임 포함" if period == "1주" else "")
                    + (f" · 데이터 없음: {', '.join(missing)}" if missing else ""))
     show_chart(_stacked(series, snaps, x0, x1, intraday))
-    st.caption("출처: KOSPI·KOSDAQ 네이버 실시간 · 니케이·대만·항셍·선물·금·환율 Yahoo (아시아 지수는 15\\~20분 지연) · "
-               f"미 10년물 CNBC · 막대 = 1년 최저\\~최고 중 현재 위치 · ⚡ = 평소 하루 변동의 {Z_ALERT:.0f}배 이상 · "
+    st.caption("출처: KOSPI·KOSDAQ 네이버 실시간 · 니케이·대만·항셍·환율 Yahoo (아시아 지수는 15\\~20분 지연) · "
+               f"나스닥 선물·금·미 10년물 CNBC · 막대 = 1년 최저\\~최고 중 현재 위치 · ⚡ = 평소 하루 변동의 {Z_ALERT:.0f}배 이상 · "
                "상승 빨강 / 하락 파랑")
 
 

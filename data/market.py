@@ -140,11 +140,31 @@ def get_intraday_last(symbols: tuple[str, ...]) -> dict[str, tuple[float, pd.Tim
     return out
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def get_cnbc_futures_last() -> dict[str, tuple[float, pd.Timestamp]]:
+    """CME 선물 최신 체결가와 시각(UTC), CNBC 시세 (Yahoo 티커 키). Yahoo 선물 시세는 공백·지연이 잦음."""
+    from data.intraday import CNBC_FUTURES
+    from data.rates import _cnbc_raw
+    back = {v: k for k, v in CNBC_FUTURES.items()}
+    out = {}
+    for q in _cnbc_raw(tuple(CNBC_FUTURES.values())):
+        try:
+            out[back[q["symbol"]]] = (float(str(q["last"]).replace(",", "")), pd.Timestamp(q["last_time"]).tz_convert("UTC"))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
 def _with_live(s: pd.Series, symbol: str) -> pd.Series:
-    """장중이면 마지막 값을 1분봉 최신값으로 바꾸고 인덱스에 시각(KST)을 넣는다."""
+    """장중이면 마지막 값을 1분봉 최신값으로 바꾸고 인덱스에 시각(KST)을 넣는다. CME 선물은 CNBC 우선."""
     yahoo_syms = tuple(v[2] for v in ALL_ITEMS.values() if v[1] == "yahoo")
+    live = None
     try:
-        live = get_intraday_last(yahoo_syms).get(symbol)
+        live = get_cnbc_futures_last().get(symbol)
+    except Exception:
+        pass
+    try:
+        live = live or get_intraday_last(yahoo_syms).get(symbol)
     except Exception:
         return s
     if not live:

@@ -372,7 +372,7 @@ def alert_changes(df: pd.DataFrame) -> list[str]:
     if recovered:
         messages.append("회복: " + ", ".join(recovered))
     for m in messages:
-        notify("시황 대시보드 데이터 상태", m[:230])
+        notify("Macro Desk 데이터 상태", m[:230])
     if messages:
         telegram("🩺 데이터 상태\n" + "\n".join(messages))
     return messages

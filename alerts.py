@@ -115,11 +115,11 @@ def main() -> int:
         print(ids or "봇에게 아무 메시지나 먼저 보낸 뒤 다시 실행하세요")
         return 0
     if "--test-channel" in sys.argv and telegram and config.TELEGRAM_CHANNEL_ID:
-        send(f"✅ 시황 대시보드 채널 연결 확인 ({datetime.now():%m/%d %H:%M})", config.TELEGRAM_CHANNEL_ID)
+        send(f"✅ Macro Desk 채널 연결 확인 ({datetime.now():%m/%d %H:%M})", config.TELEGRAM_CHANNEL_ID)
         print("채널에 테스트 메시지를 보냈습니다")
         return 0
     if "--test" in sys.argv and telegram:
-        send(f"✅ 시황 대시보드 알림 연결 확인 ({datetime.now():%m/%d %H:%M})" + (f"\n📊 {DASHBOARD_URL}" if DASHBOARD_URL else ""))
+        send(f"✅ Macro Desk 알림 연결 확인 ({datetime.now():%m/%d %H:%M})" + (f"\n📊 {DASHBOARD_URL}" if DASHBOARD_URL else ""))
         print("테스트 메시지를 보냈습니다")
         return 0
     failed = False

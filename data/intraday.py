@@ -1,8 +1,9 @@
 """지수 카드 미니 차트용 장중 시계열 (차트 기간 1일·1주).
 
 - 국내: 네이버 증권 분봉 API (KOSPI·KOSDAQ·KPI200), 1분봉 → 1주는 10분 간격으로 줄임
-- 미국·해외: Yahoo 5분봉(1일) / 15분봉(1주) — 지수는 정규장, 선물·환율·달러인덱스는 거의 24시간, 비트코인은 24시간
-- 미 국채 금리: CNBC 1분봉 (최근 5거래일)
+- 미국·해외: Yahoo 5분봉(1일) / 15분봉(1주) — 지수는 정규장, 환율·달러인덱스는 거의 24시간, 비트코인은 24시간
+- CME 선물(S&P·나스닥·금·WTI)과 미 국채 금리: CNBC 5분봉 (최근 5거래일), 실패하면 선물은 Yahoo로
+  (2026-12-04 Yahoo가 CME 선물 전체를 12:35~14:00 KST 비워 둠 · CNBC는 같은 시간 끊김 없음)
 - 1일 = 마지막 거래일 장중(비트코인은 최근 24시간), 1주 = 최근 5거래일. 인덱스는 한국 시각(시간대 없음). 2분 캐시
 """
 import pandas as pd
@@ -41,9 +42,31 @@ ROLL_6H = {"KRW=X", "DX-Y.NYB", "JPY=X", "EUR=X"}      # 거의 24시간 거래 
 ROLLING_24H = {"BTC-USD"}             # 24시간·365일 → 1일 = 최근 24시간
 
 
+# Yahoo 티커 → CNBC 심볼 (같은 근월물: 2026-12-04 계약월·전일 종가 일치 확인)
+CNBC_FUTURES = {"ES=F": "@SP.1", "NQ=F": "@ND.1", "GC=F": "@GC.1", "CL=F": "@CL.1"}
+
+
 @st.cache_data(ttl=120, show_spinner=False)
 def us_intraday(tickers: tuple[str, ...], label: str) -> dict[str, pd.Series]:
-    """미국 지수·선물 장중 시계열 {티커: Series}. label: '1일'|'1주'."""
+    """미국 지수·선물 장중 시계열 {티커: Series}. label: '1일'|'1주'. CME 선물은 CNBC 우선, 실패하면 Yahoo."""
+    out = {}
+    for t in tickers:
+        if t in CNBC_FUTURES:
+            try:
+                out[t] = cnbc_intraday(CNBC_FUTURES[t], label)
+            except Exception:
+                pass
+    rest = tuple(t for t in tickers if t not in out)
+    if rest:
+        try:
+            out.update(_yahoo_intraday(rest, label))
+        except Exception:
+            if not out:
+                raise
+    return out
+
+
+def _yahoo_intraday(tickers: tuple[str, ...], label: str) -> dict[str, pd.Series]:
     period, interval = ("5d", "5m") if label == "1일" else ("5d", "15m")
     df = download_closes(list(tickers), period=period, interval=interval, auto_adjust=False)
     if isinstance(df, pd.Series):
@@ -98,7 +121,7 @@ def session_bounds(s: pd.Series, market: str) -> tuple[pd.Timestamp, pd.Timestam
 
 @st.cache_data(ttl=120, show_spinner=False)
 def cnbc_intraday(symbol: str, label: str) -> pd.Series:
-    """미 국채 금리 장중 시계열 (CNBC 1분봉, 최근 5거래일). 1주는 15분 간격으로 줄임. 세션 = 미 동부 18시 기준."""
+    """CNBC 5분봉 장중 시계열 (미 국채 금리·CME 선물, 최근 5거래일). 1주는 15분 간격으로 줄임. 세션 = 미 동부 18시 기준."""
     bars = requests.get("https://ts-api.cnbc.com/harmony/app/charts/5D.json", params={"symbol": symbol},
                         headers={"User-Agent": "Mozilla/5.0"}, timeout=15).json()["barData"]["priceBars"]
     s = pd.Series([float(b["close"]) for b in bars],
