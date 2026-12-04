@@ -63,7 +63,8 @@ SYSTEM = """너는 미국 매크로·채권 이코노미스트다. 방금 발표
 - headline: 결론 한 줄. 지표 이름은 제목에 이미 있으니 쓰지 말고, 무슨 신호인지 → 시장이 어떻게 받았는지.
   (예: "노동수요 다시 강해짐 → 인하 기대 후퇴, 금리↑ 달러↑ 주식↓")
 - meaning: 의미 — 추세(최근 몇 달 흐름, 근원 vs 헤드라인)에서 어떤 신호인지. 입력에 '세부 항목'이 있으면
-  헤드라인을 움직인 항목을 근거로 짚는다 (CPI: 주거비·슈퍼코어·상품, PPI: 서비스·유통 마진, 고용: 업종 쏠림·수정치·참가율).
+  헤드라인을 움직인 항목을 근거로 짚는다 (CPI: 주거비·슈퍼코어·상품, PPI: 서비스·유통 마진, 고용: 업종 쏠림·수정치·참가율,
+  PCE: 슈퍼코어·서비스·실질 소비·저축률).
   세부 항목을 전부 나열하지 말고 결론을 바꾸는 1~2개만
 - fed: 연준·금리 함의 — 인하/동결/인상 기대와 2년물·10년물 방향. 입력에 'FOMC 회의별 확률 변화'가 있으면
   그 숫자(예: "1월 인상 확률 67% → 70%")를 근거로 쓴다. 변화가 0~2%p면 "확률은 거의 그대로"처럼 짧게
@@ -166,12 +167,15 @@ def fed_reaction(t: datetime, after: datetime) -> list[str]:
 
 
 def detail_reaction(t: datetime, rows: list[dict]) -> list[str]:
-    """CPI·PPI·고용 세부 항목 (BLS). 실패하면 빈 목록 → 헤드라인만으로 해석."""
-    try:
-        from data.bls_detail import detail_lines
-        return detail_lines(t, [r["eventName"] for r in rows])
-    except Exception:
-        return []
+    """CPI·PPI·고용(BLS)·PCE(BEA) 세부 항목. 실패한 쪽은 빠짐 → 헤드라인만으로 해석."""
+    import importlib
+    events, out = [r["eventName"] for r in rows], []
+    for mod in ("data.bls_detail", "data.bea_detail"):
+        try:
+            out += importlib.import_module(mod).detail_lines(t, events)
+        except Exception:
+            continue
+    return out
 
 
 def build_facts(t: datetime, rows: list[dict], reaction: list[str], fed: list[str] | None = None,
@@ -184,7 +188,7 @@ def build_facts(t: datetime, rows: list[dict], reaction: list[str], fed: list[st
     if ctx:
         lines += ["", "FRED 최근 추이 (최근 6개, 이번 발표분이 이미 반영됐을 수 있음):"] + ctx
     if detail:
-        lines += ["", "세부 항목 (BLS 공식):"] + detail
+        lines += ["", "세부 항목 (BLS·BEA 공식):"] + detail
     lines += ["", "발표 전후 30분 시장 반응 (발표 5분 전 → 30분 뒤):"] + (reaction or ["- (자료 없음)"])
     if fed:
         lines += ["", "FOMC 회의별 확률 변화 (연방기금금리 선물, FedWatch 방식, 발표 5분 전 → 30분 뒤 · 지연 시세):"] + fed
@@ -345,10 +349,24 @@ def load() -> list[dict]:
         return []
 
 
+def flash_sent(slot: str) -> bool:
+    """이 발표 시각의 ⚡속보가 나갔는지 (release_flash 기록: 'YYYY-MM-DD HH:MM|지표', 미 동부 시각)."""
+    from data.release_flash import STATE
+    try:
+        sent = json.loads(STATE.read_text())
+    except Exception:
+        return True  # 기록을 못 읽으면 나간 것으로 (발표 시각 줄을 괜히 붙이지 않게)
+    prefix = slot.removesuffix(" ET") + "|"
+    return any(k.startswith(prefix) for k in sent)
+
+
 def telegram_text(ins: dict) -> str:
-    """첫 줄(들) = 발표 숫자 굵게 (HTML, 지표가 여러 개면 여러 줄 · 예전 기록은 지표 이름), 그 아래 결론 한 줄·항목."""
+    """첫 줄(들) = 발표 숫자 굵게 (HTML, 지표가 여러 개면 여러 줄 · 예전 기록은 지표 이름), 그 아래 결론 한 줄·항목.
+    속보가 나가지 않은 발표(맥 절전 등)면 맨 위에 발표 시각 한 줄."""
     body = "\n".join(f"• {lab}: {ins[k]}" for k, lab in SECTIONS if ins.get(k))
     head = "\n".join(f"<b>{esc(x)}</b>" for x in ins.get("numbers") or [indicator_names(ins)])
+    if ins.get("flash_sent") is False:
+        head = f"📌 {esc(ins['when_kst'])} KST 발표\n{head}"
     return f"{head}\n{esc(ins['headline'])}\n\n{esc(body)}"
 
 
@@ -373,7 +391,8 @@ def check_and_run(now: datetime | None = None, send=None, log=None, channel=None
             data, meta = interpret(facts)
             kst = t.astimezone(ZoneInfo("Asia/Seoul"))
             ins = {"slot": key, "when_kst": f"{kst:%m/%d %H:%M}", "created": datetime.now(NY).isoformat(timespec="seconds"),
-                   "events": [r["eventName"].strip() for r in group], "numbers": number_lines(group), **data, "facts": facts, "meta": meta}
+                   "events": [r["eventName"].strip() for r in group], "numbers": number_lines(group),
+                   "flash_sent": flash_sent(key), **data, "facts": facts, "meta": meta}
             store = [ins] + [x for x in load() if x["slot"] != key]
             STORE.write_text(json.dumps(store[:60], ensure_ascii=False, indent=1))
             HISTORY.parent.mkdir(exist_ok=True)

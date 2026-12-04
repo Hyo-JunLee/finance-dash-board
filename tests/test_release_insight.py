@@ -1,3 +1,4 @@
+import json
 """발표 해석: 중요 지표 묶음 찾기, 30분 뒤 한 번만 실행, 입력에 없는 숫자 거르기."""
 from datetime import date, datetime
 
@@ -32,6 +33,7 @@ def test_check_and_run_waits_30min_and_runs_once(tmp_path, monkeypatch):
     monkeypatch.setattr(ri, "build_facts", lambda t, g, r, fed=None, detail=None: "facts")
     monkeypatch.setattr(ri, "fed_reaction", lambda t, after: [])
     monkeypatch.setattr(ri, "detail_reaction", lambda t, rows: [])
+    monkeypatch.setattr(ri, "flash_sent", lambda slot: True)
     calls, sent = [], []
     monkeypatch.setattr(ri, "interpret", lambda f: (calls.append(f) or {"headline": "h", "result": "r", "meaning": "m",
                                                                          "fed": "f", "market": "k"}, {}))
@@ -58,6 +60,7 @@ def test_close_reaction_added_once_after_us_close(tmp_path, monkeypatch):
                         ["- 미 10년물: 4.850% → 4.900% (+5.0bp)"])
     monkeypatch.setattr(ri, "fed_reaction", lambda t, after: ["- 12/09 회의 인상 확률: 60% → 75% (+15%p) · 그 회의까지 누적 +15bp → +19bp"])
     monkeypatch.setattr(ri, "detail_reaction", lambda t, rows: [])
+    monkeypatch.setattr(ri, "flash_sent", lambda slot: True)
     monkeypatch.setattr(ri, "interpret_close", lambda f: (seen.setdefault("facts", f), "30분 뒤보다 상승폭이 커짐.")[1])
     sent = []
     ri.check_and_run(datetime(2026, 11, 25, 16, 0, tzinfo=ri.NY), send=sent.append)   # 16:20 전 → 아직
@@ -92,6 +95,7 @@ def test_waits_for_other_key_indicator_up_to_90min(tmp_path, monkeypatch):
     monkeypatch.setattr(ri, "build_facts", lambda t, g, r, fed=None, detail=None: "facts")
     monkeypatch.setattr(ri, "fed_reaction", lambda t, after: [])
     monkeypatch.setattr(ri, "detail_reaction", lambda t, rows: [])
+    monkeypatch.setattr(ri, "flash_sent", lambda slot: True)
     monkeypatch.setattr(ri, "interpret", lambda f: ({"headline": "h", "result": "r", "meaning": "m", "fed": "f",
                                                      "market": "k"}, {}))
     ny = lambda h, m: datetime(2026, 11, 25, h, m, tzinfo=ri.NY)
@@ -133,3 +137,16 @@ def test_number_lines_on_top_of_message_and_card():
     import ui
     card = ui._insight_html({**ins, "slot": "2026-12-03 10:00 ET", "when_kst": "12/04 00:00"})
     assert '<span class="up">▲상회</span>' in card and '<span class="src">[ISM]</span>' in card
+
+
+def test_release_time_line_only_when_flash_missing(tmp_path, monkeypatch):
+    from data import release_flash
+    state = tmp_path / "flash.json"
+    state.write_text(json.dumps(["2026-12-04 08:30|비농업 고용"]))
+    monkeypatch.setattr(release_flash, "STATE", state)
+    assert ri.flash_sent("2026-12-04 08:30 ET") is True
+    assert ri.flash_sent("2026-12-05 08:30 ET") is False
+    ins = {"when_kst": "12/04 22:30", "numbers": ["비농업 고용 +120K"], "headline": "결론", "meaning": "의미"}
+    assert ri.telegram_text({**ins, "flash_sent": False}).startswith("📌 12/04 22:30 KST 발표\n<b>비농업 고용 +120K</b>")
+    assert ri.telegram_text({**ins, "flash_sent": True}).startswith("<b>비농업 고용")
+    assert ri.telegram_text(ins).startswith("<b>비농업 고용")  # 예전 기록

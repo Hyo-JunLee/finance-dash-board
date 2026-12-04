@@ -44,4 +44,4 @@ def test_unrelated_release_returns_empty():
 
 def test_build_facts_includes_detail_section():
     facts = ri.build_facts(datetime(2026, 11, 13, 8, 30, tzinfo=ri.NY), [], [], detail=["CPI 세부 (10월):", "- 주거비: +0.3%"])
-    assert "세부 항목 (BLS 공식):" in facts and "- 주거비: +0.3%" in facts
+    assert "세부 항목 (BLS·BEA 공식):" in facts and "- 주거비: +0.3%" in facts

@@ -41,7 +41,7 @@ def _shift(ym: tuple[int, int], k: int) -> tuple[int, int]:
 
 def _mom(v: dict, ym) -> float | None:
     a, b = v.get(ym), v.get(_shift(ym, -1))
-    return (a / b - 1) * 100 if a is not None and b else None
+    return round((a / b - 1) * 100, 1) + 0.0 if a is not None and b else None  # -0.0 → 0.0
 
 
 def _pct_line(name: str, v: dict, ref) -> str | None:
