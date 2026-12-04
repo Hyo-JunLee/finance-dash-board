@@ -43,7 +43,7 @@ def test_check_and_run_waits_30min_and_runs_once(tmp_path, monkeypatch):
     assert len(ri.check_and_run(ny(9, 5), send=sent.append, channel=posted.append)) == 1  # 30분 지남 → 실행
     assert posted == sent                                                   # 내 채널에도 같은 해석
     assert ri.check_and_run(ny(9, 15), send=sent.append) == []             # 이미 함
-    assert len(calls) == 1 and sent[0].startswith("<b>근원 PCE 물가 0.3% (예상 0.3% · 이전 0.3%) = 부합</b>\n")  # 첫 줄 = 발표 숫자
+    assert len(calls) == 1 and sent[0].split("\n", 1)[1].startswith("<b>근원 PCE 물가 0.3% (예상 0.3% · 이전 0.3%) = 부합</b>\n")  # 제목 다음 줄 = 발표 숫자
     assert ri.load()[0]["slot"] == "2026-11-25 08:30 ET"
 
 
@@ -110,7 +110,7 @@ def test_waits_for_other_key_indicator_up_to_90min(tmp_path, monkeypatch):
 def test_telegram_text_escapes_html():
     ins = {"events": ["Core PCE Price Index MoM"], "headline": "물가 < 예상 & 금리 하락", "result": "r"}
     t = ri.telegram_text(ins)
-    assert t.startswith("<b>") and "&lt; 예상 &amp;" in t and "🧠" not in t
+    assert t.startswith("<b>🧠 경제 지표 발표 해석</b>\n<b>") and "&lt; 예상 &amp;" in t
 
 
 def test_build_facts_includes_fed_probabilities(monkeypatch):
@@ -132,8 +132,8 @@ def test_number_lines_on_top_of_message_and_card():
     assert nums == ["ISM 서비스업 PMI 55.8 (예상 54.5 · 이전 54.5) ▲상회 [ISM]"]        # 속보 대상만, 속보와 같은 형식
     ins = {"events": ["ISM Services PMI"], "numbers": nums, "headline": "수요 견조 → 금리↑", "meaning": "m"}
     t = ri.telegram_text(ins)
-    assert t.startswith("<b>ISM 서비스업 PMI 55.8 (예상 54.5 · 이전 54.5) ▲상회 [ISM]</b>\n수요 견조")
-    assert ri.telegram_text({**ins, "numbers": []}).startswith("<b>ISM 서비스업 PMI</b>\n")  # 예전 기록: 이름만
+    assert t.split("\n", 1)[1].startswith("<b>ISM 서비스업 PMI 55.8 (예상 54.5 · 이전 54.5) ▲상회 [ISM]</b>\n수요 견조")
+    assert ri.telegram_text({**ins, "numbers": []}).split("\n", 1)[1].startswith("<b>ISM 서비스업 PMI</b>\n")  # 예전 기록: 이름만
     import ui
     card = ui._insight_html({**ins, "slot": "2026-12-03 10:00 ET", "when_kst": "12/04 00:00"})
     assert '<span class="up">▲상회</span>' in card and '<span class="src">[ISM]</span>' in card
@@ -147,6 +147,7 @@ def test_release_time_line_only_when_flash_missing(tmp_path, monkeypatch):
     assert ri.flash_sent("2026-12-04 08:30 ET") is True
     assert ri.flash_sent("2026-12-05 08:30 ET") is False
     ins = {"when_kst": "12/04 22:30", "numbers": ["비농업 고용 +120K"], "headline": "결론", "meaning": "의미"}
-    assert ri.telegram_text({**ins, "flash_sent": False}).startswith("📌 12/04 22:30 KST 발표\n<b>비농업 고용 +120K</b>")
-    assert ri.telegram_text({**ins, "flash_sent": True}).startswith("<b>비농업 고용")
-    assert ri.telegram_text(ins).startswith("<b>비농업 고용")  # 예전 기록
+    # 제목 줄에 발표 시각이 늘 들어감 (속보 전송 여부와 무관)
+    head = "<b>🧠 경제 지표 발표 해석 · 12/04 22:30 KST</b>\n<b>비농업 고용 +120K</b>"
+    for x in ({**ins, "flash_sent": False}, {**ins, "flash_sent": True}, ins):
+        assert ri.telegram_text(x).startswith(head)

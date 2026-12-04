@@ -38,7 +38,8 @@ NASDAQ = {
     "cpi": ["CPI m/m", "CPI y/y"], "core cpi": ["Core CPI m/m", "Core CPI y/y"],
     "ppi": ["PPI m/m", "PPI y/y"], "core ppi": ["Core PPI m/m", "Core PPI y/y"],
     "nonfarm payrolls": ["Non-Farm Employment Change"], "unemployment rate": ["Unemployment Rate"],
-    "average hourly earnings": ["Average Hourly Earnings m/m"],
+    # Nasdaq은 임금 전월비·전년비를 같은 이름으로 두 줄 올림 → 둘 다 후보, 이전치에 가까운 쪽으로 채움 (2026-12-04 전년비 줄에 전월비가 들어간 문제)
+    "average hourly earnings": ["Average Hourly Earnings m/m", "Average Hourly Earnings y/y"],
     "average hourly earnings (yoy)": ["Average Hourly Earnings y/y"],
     "jolts job openings": ["JOLTS Job Openings"],
 }

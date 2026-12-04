@@ -81,8 +81,9 @@ def evaluate(series: dict[str, pd.Series], prev: dict[str, float], now: pd.Times
 def _releases_near(now: pd.Timestamp) -> list[str]:
     """지금부터 40분 전까지 발표된 미국 지표 (Nasdaq 일정)."""
     from data.consensus import fetch_day
+    from data.release_flash import NAME_KO, _labels
     from data.release_insight import TRIGGERS
-    out = []
+    out, hits = [], []
     try:
         rows = fetch_day(now.date())
     except Exception:
@@ -94,11 +95,16 @@ def _releases_near(now: pd.Timestamp) -> list[str]:
         h, m = map(int, t.split(":"))
         at = now.normalize() + timedelta(hours=h, minutes=m)
         if now - timedelta(minutes=40) <= at <= now:
-            cons = (r.get("consensus") or "").replace("&nbsp;", "").strip()
-            kst = at.tz_convert("Asia/Seoul")
-            line = f"{kst:%H:%M} {r['eventName'].strip()} {actual}" + (f" (예상 {cons})" if cons else "")
-            out.append((0 if r["eventName"].strip().lower() in TRIGGERS else 1, line))
-    return [line for _, line in sorted(out)[:3]]
+            hits.append((r, at, actual))
+    labels = _labels([r for r, _, _ in hits])  # 한글 이름 (전월비·전년비 구분 포함)
+    for r, at, actual in hits:
+        cons = (r.get("consensus") or "").replace("&nbsp;", "").strip()
+        kst = at.tz_convert("Asia/Seoul")
+        line = f"{kst:%H:%M} {labels[id(r)]} {actual}" + (f" (예상 {cons})" if cons else "")
+        name = r["eventName"].strip().lower()
+        rank = 0 if name in TRIGGERS else 1 if name in NAME_KO else 2  # 헤드라인 → 속보 대상(임금 등) → 나머지
+        out.append((rank, line))
+    return [line for _, line in sorted(out, key=lambda x: x[0])[:3]]
 
 
 def _markets() -> str:

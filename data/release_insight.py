@@ -361,13 +361,12 @@ def flash_sent(slot: str) -> bool:
 
 
 def telegram_text(ins: dict) -> str:
-    """첫 줄(들) = 발표 숫자 굵게 (HTML, 지표가 여러 개면 여러 줄 · 예전 기록은 지표 이름), 그 아래 결론 한 줄·항목.
-    속보가 나가지 않은 발표(맥 절전 등)면 맨 위에 발표 시각 한 줄."""
+    """맨 위 = '🧠 경제 지표 발표 해석 · 발표 시각' 제목 (속보 ⚡와 구분, 속보가 안 나간 발표도 시각을 알 수 있게),
+    그 아래 발표 숫자 굵게 (HTML, 지표가 여러 개면 여러 줄 · 예전 기록은 지표 이름), 결론 한 줄·항목."""
     body = "\n".join(f"• {lab}: {ins[k]}" for k, lab in SECTIONS if ins.get(k))
-    head = "\n".join(f"<b>{esc(x)}</b>" for x in ins.get("numbers") or [indicator_names(ins)])
-    if ins.get("flash_sent") is False:
-        head = f"📌 {esc(ins['when_kst'])} KST 발표\n{head}"
-    return f"{head}\n{esc(ins['headline'])}\n\n{esc(body)}"
+    nums = "\n".join(f"<b>{esc(x)}</b>" for x in ins.get("numbers") or [indicator_names(ins)])
+    when = f" · {esc(ins['when_kst'])} KST" if ins.get("when_kst") else ""
+    return f"<b>🧠 경제 지표 발표 해석{when}</b>\n{nums}\n{esc(ins['headline'])}\n\n{esc(body)}"
 
 
 def check_and_run(now: datetime | None = None, send=None, log=None, channel=None) -> list[dict]:

@@ -32,7 +32,34 @@ NAME_KO = {
 EXTRA = {"average hourly earnings", "average hourly earnings (yoy)", "adp nonfarm employment change",
          "s&p global services pmi"}
 # 전월비·전년비가 같은 이름으로 두 줄 오는 지표 → 이전치 절댓값이 작은 쪽이 전월비
-DUAL = {"cpi", "core cpi", "ppi", "core ppi", "pce price index", "core pce price index", "retail sales"}
+DUAL = {"cpi", "core cpi", "ppi", "core ppi", "pce price index", "core pce price index", "retail sales",
+        "average hourly earnings"}
+
+
+# 속보 대상은 아니지만 금리 알림 '그 시각 발표' 등에 나오는 지표의 한글 이름 (Nasdaq 지표명, 소문자)
+OTHER_KO = {
+    "average weekly hours": "주당 근로시간", "private nonfarm payrolls": "민간 고용", "government payrolls": "정부 고용",
+    "manufacturing payrolls": "제조업 고용", "participation rate": "경제활동참가율", "u6 unemployment rate": "U-6 실업률",
+    "continuing jobless claims": "계속 실업수당 청구", "jobless claims 4-week avg.": "실업수당 청구 4주 평균",
+    "challenger job cuts": "챌린저 감원", "pce prices": "PCE 물가 (분기)", "core pce prices": "근원 PCE 물가 (분기)",
+    "gdp price index": "GDP 물가지수", "personal income": "개인소득", "personal spending": "개인지출",
+    "real personal consumption": "실질 개인소비", "core durable goods orders": "근원 내구재 주문",
+    "factory orders": "공장 주문", "construction spending": "건설 지출", "s&p global manufacturing pmi": "S&P 제조업 PMI",
+    "s&p global composite pmi": "S&P 종합 PMI", "ism manufacturing prices": "ISM 제조업 가격",
+    "ism non-manufacturing prices": "ISM 서비스업 가격", "ism manufacturing employment": "ISM 제조업 고용",
+    "ism non-manufacturing employment": "ISM 서비스업 고용", "ism manufacturing new orders index": "ISM 제조업 신규주문",
+    "ism non-manufacturing new orders": "ISM 서비스업 신규주문", "michigan consumer expectations": "미시간대 기대지수",
+    "michigan current conditions": "미시간대 현재여건", "atlanta fed gdpnow": "애틀랜타 연은 GDPNow",
+    "crude oil inventories": "원유 재고", "natural gas storage": "천연가스 재고",
+}
+
+
+def ko_name(event_name: str) -> str:
+    """Nasdaq 지표명 → 한글 (속보용 이름 → 서프라이즈 표 이름 → 기타 → 없으면 원문)."""
+    from data.surprise import INDICATORS
+    key = event_name.strip().lower()
+    return (NAME_KO.get(key) or (INDICATORS[key][0] if key in INDICATORS else None)
+            or OTHER_KO.get(key) or event_name.strip())
 
 
 def in_window(now: datetime) -> bool:
@@ -52,8 +79,9 @@ def _labels(group: list[dict]) -> dict[int, str]:
     for r in group:
         by_name.setdefault(r["eventName"].strip().lower(), []).append(r)
     for name, rs in by_name.items():
-        ko = NAME_KO.get(name, rs[0]["eventName"].strip())
+        ko = ko_name(rs[0]["eventName"])
         if name in DUAL and len(rs) == 2:
+            ko = ko.replace(" (전월비)", "")  # 시간당 임금: 이름에 붙은 (전월비)를 떼고 둘로 나눔
             rs = sorted(rs, key=lambda r: abs(parse_value(r.get("previous")) or 0))
             out[id(rs[0])], out[id(rs[1])] = f"{ko} (전월비)", f"{ko} (전년비)"
         else:
