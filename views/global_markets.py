@@ -56,7 +56,7 @@ def _since(df: pd.DataFrame, period) -> pd.DataFrame:
 with st.spinner("시세 불러오는 중..."):
     idx_closes = gm.get_closes(tuple(gm.INDICES))
 
-# ── 주요 지수 카드 (오늘의 시황 카드와 같은 모양) ──────────────
+# ── 주요 지수 카드 (데일리 브리핑 카드와 같은 모양) ──────────────
 INDEX_CHART_DAYS = {"1일": 1, "1주": 7, "1개월": 30, "3개월": 90, "6개월": 180, "1년": 365}  # 1일·1주는 장중 분봉
 i1, i2 = st.columns([3, 2], vertical_alignment="bottom")
 i1.subheader("📈 주요 지수")

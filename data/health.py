@@ -38,7 +38,7 @@ def check_treasury():
     df = get_treasury_curve(date.today() - timedelta(days=20))
     last = df.index[-1]
     b = _bdays_since(last)
-    return _result("미 재무부 국채 금리", "오늘의 시황·매크로·채권", _age_status(b, 2, 5),
+    return _result("미 재무부 국채 금리", "데일리 브리핑·매크로·채권", _age_status(b, 2, 5),
                    f"{last:%Y-%m-%d}", f"종가 기준 {b}영업일 전")
 
 
@@ -49,7 +49,7 @@ def check_cnbc():
     hours = (pd.Timestamp.now() - pd.Timestamp(ts)).total_seconds() / 3600
     weekend = datetime.now().weekday() >= 5
     status = OK if hours <= (60 if weekend else 6) else WARN if hours <= 72 else FAIL
-    return _result("CNBC 실시간 금리", "오늘의 시황·매크로", status, f"{ts:%m/%d %H:%M}",
+    return _result("CNBC 실시간 금리", "데일리 브리핑·매크로", status, f"{ts:%m/%d %H:%M}",
                    f"{len(q)}개 심볼, 최근 체결 {hours:.0f}시간 전")
 
 
@@ -65,7 +65,7 @@ def check_fred():
     detail = f"10년물 기준 {b}영업일 전 · 저장본 갱신 {stale_h:.0f}시간 전"
     if stale_h > 24:
         status, detail = WARN if status == OK else status, detail + " (새로 받기 실패 중일 수 있음)"
-    return _result("FRED 경제지표", "매크로·채권·오늘의 시황", status, f"{s.index[-1]:%Y-%m-%d}", detail)
+    return _result("FRED 경제지표", "매크로·채권·데일리 브리핑", status, f"{s.index[-1]:%Y-%m-%d}", detail)
 
 
 def check_yahoo():
@@ -73,7 +73,7 @@ def check_yahoo():
     d = yf.download("^GSPC", period="10d", auto_adjust=True, progress=False)["Close"]
     d = d.iloc[:, 0] if isinstance(d, pd.DataFrame) else d
     if d.empty:
-        return _result("Yahoo 시세", "오늘의 시황·미국 증시", FAIL, "-", "S&P 500 데이터 없음")
+        return _result("Yahoo 시세", "데일리 브리핑·미국 증시", FAIL, "-", "S&P 500 데이터 없음")
     nan_last = pd.isna(d.iloc[-1])
     valid = d.dropna()
     b = _bdays_since(valid.index[-1])
@@ -81,14 +81,14 @@ def check_yahoo():
     detail = f"S&P 500 기준 {b}영업일 전"
     if nan_last:  # 10/6 KOSPI처럼 마지막 일봉이 빈 값으로 오는 경우
         status, detail = WARN, detail + " · 마지막 일봉이 빈 값(NaN)"
-    return _result("Yahoo 시세", "오늘의 시황·미국 증시", status, f"{valid.index[-1]:%Y-%m-%d}", detail)
+    return _result("Yahoo 시세", "데일리 브리핑·미국 증시", status, f"{valid.index[-1]:%Y-%m-%d}", detail)
 
 
 def check_naver():
     from data.market import get_naver_quote
     value, ts, is_open = get_naver_quote("KOSPI")
     b = _bdays_since(ts)
-    return _result("네이버 (국내 지수)", "오늘의 시황·국내 증시", _age_status(b, 1, 4), f"{ts:%m/%d %H:%M}",
+    return _result("네이버 (국내 지수)", "데일리 브리핑·국내 증시", _age_status(b, 1, 4), f"{ts:%m/%d %H:%M}",
                    f"KOSPI {value:,.2f} · {'장중' if is_open else '마감'}")
 
 
@@ -106,7 +106,7 @@ def check_nasdaq():
     from data.consensus import fetch_day
     d = pd.Timestamp.now(tz="America/New_York").normalize() - pd.offsets.BDay(1)
     rows = fetch_day(d.date())
-    return _result("Nasdaq 경제 캘린더", "오늘의 시황(예상·실제치)·매크로", OK if rows else WARN,
+    return _result("Nasdaq 경제 캘린더", "데일리 브리핑(예상·실제치)·매크로", OK if rows else WARN,
                    f"{d:%Y-%m-%d}", f"미국 지표 {len(rows)}건")
 
 
@@ -114,9 +114,9 @@ def check_forexfactory():
     from data.econ_calendar import ff_fetched_at
     t = ff_fetched_at()
     if t is None:
-        return _result("ForexFactory 일정", "오늘의 시황(이번 주 일정)", FAIL, "-", "받은 적 없음")
+        return _result("ForexFactory 일정", "데일리 브리핑(이번 주 일정)", FAIL, "-", "받은 적 없음")
     hours = (datetime.now() - t).total_seconds() / 3600
-    return _result("ForexFactory 일정", "오늘의 시황(이번 주 일정)", OK if hours <= 4 else WARN if hours <= 24 else FAIL,
+    return _result("ForexFactory 일정", "데일리 브리핑(이번 주 일정)", OK if hours <= 4 else WARN if hours <= 24 else FAIL,
                    f"{t:%m/%d %H:%M}", f"{hours:.0f}시간 전 수신 (1시간마다 갱신)")
 
 
@@ -124,7 +124,7 @@ def check_news():
     from data import news
     ok_feeds = sum(1 for f in news.FEEDS if news._fetch_feed(f))
     ratio = ok_feeds / len(news.FEEDS)
-    return _result("뉴스 RSS", "뉴스·오늘의 시황", OK if ratio >= 0.8 else WARN if ratio >= 0.5 else FAIL,
+    return _result("뉴스 RSS", "뉴스·데일리 브리핑", OK if ratio >= 0.8 else WARN if ratio >= 0.5 else FAIL,
                    datetime.now().strftime("%m/%d %H:%M"), f"피드 {ok_feeds}/{len(news.FEEDS)}개 정상")
 
 
@@ -133,7 +133,7 @@ def check_telegram():
     밤사이(16:00→08:30) 16.5시간 공백은 정상이라 17시간까지 정상으로 본다."""
     import json
     from data.telegram import fetch_channel
-    name, used = "AI 요약 (리서치·뉴스·바이사이드)", "오늘의 시황 (이슈·리서치·관점 요약)"
+    name, used = "AI 요약 (리서치·뉴스·바이사이드)", "데일리 브리핑 (이슈·리서치·관점 요약)"
     if not fetch_channel(next(iter(config.TELEGRAM_CHANNELS))):
         return _result(name, used, WARN, "-", "텔레그램 채널 글을 읽지 못함 (웹 미리보기 구조 변경?)")
     ages, parts = [], []
@@ -225,12 +225,12 @@ def _uid() -> int:
 
 
 def check_morning_brief(now: datetime | None = None):
-    """오늘의 시황 맨 위 원문 카드: 평일 한화 아침 시황 3개, 토·일 @ehdwl FICC (국채금리·달러 문단까지 읽히는지).
+    """데일리 브리핑 맨 위 원문 카드: 평일 한화 아침 시황 3개, 토·일 @ehdwl FICC (국채금리·달러 문단까지 읽히는지).
     게시 전 시각(평일 09:30, 토요일 08:00 이전)에는 정상으로 본다."""
     from data.morning_brief import HANWHA_KINDS, load_brief, plan
     now = now or datetime.now()
     kind, day = plan(now)
-    name, used = "아침 시황 원문", "오늘의 시황(맨 위 카드)"
+    name, used = "아침 시황 원문", "데일리 브리핑(맨 위 카드)"
     brief = load_brief(kind, day)
     if brief.get("error"):
         return _result(name, used, FAIL, "-", f"채널 읽기 실패: {brief['error'][:100]}")

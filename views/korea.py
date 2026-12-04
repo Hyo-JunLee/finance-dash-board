@@ -56,7 +56,7 @@ src = f"**{live_tag}** · 네이버 증권" if use_live else f"KRX **{day:%m/%d}
 if live_err:
     st.caption(f":orange[네이버 실시간 읽기 실패 → KRX 전 거래일 데이터로 표시: {live_err[:80]}]")
 
-# ── 주요 지수 카드 (오늘의 시황 카드와 같은 모양) + 시장 폭 ──────────
+# ── 주요 지수 카드 (데일리 브리핑 카드와 같은 모양) + 시장 폭 ──────────
 INDEX_CHART_DAYS = {"1일": 1, "1주": 7, "1개월": 30, "3개월": 90, "6개월": 180, "1년": 365}  # 1일·1주는 장중 분봉
 KR_INTRADAY_CODE = {"kospi": "KOSPI", "kosdaq": "KOSDAQ", "kospi200": "KPI200"}
 i1, i2 = st.columns([3, 2], vertical_alignment="bottom")

@@ -63,7 +63,7 @@ def _is_flat(snap: dict) -> bool:
 
 # ── 헤더 ─────────────────────────────────────────────
 head_l, head_r = st.columns([6, 1], vertical_alignment="bottom")
-head_l.title("오늘의 시황")
+head_l.title("데일리 브리핑")
 head_l.caption(f"조회 시각 {datetime.now():%Y-%m-%d %H:%M} (KST)")
 how_to_read(
     "**카드 시각**: 한국 시각. 시각만 = 실시간, '종가' = 공식 마감 · 🟢 = 최근 30분 안 체결",

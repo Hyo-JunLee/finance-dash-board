@@ -389,10 +389,70 @@ def refresh_bucket(now: pd.Timestamp | None = None) -> int:
     return int(now.timestamp() // step)
 
 
+# FRED에 없는 지표 (ISM은 2016년 FRED에서 빠짐): Nasdaq 캘린더의 실제·예상·이전 그대로
+# (표시명, Nasdaq 지표명 후보, 매월 몇 번째 영업일 발표) — ISM 제조업 1번째, 서비스업 3번째 영업일 10:00 ET
+# 실제치는 fetch_day가 ISM 보도자료(data/ism.py)로 먼저 채움 → Nasdaq 게시가 늦어도 발표 직후 반영
+NASDAQ_INDICATORS = [
+    ("ISM 제조업 PMI",   ("ISM Manufacturing PMI",), 1),
+    ("ISM 서비스업 PMI", ("ISM Non-Manufacturing PMI", "ISM Services PMI"), 3),
+]
+
+
+def nth_business_day(year: int, month: int, n: int) -> date:
+    """그달 n번째 미국 영업일 (주말·연방 공휴일 제외)."""
+    from pandas.tseries.holiday import USFederalHolidayCalendar
+    from pandas.tseries.offsets import CustomBusinessDay
+    bday = CustomBusinessDay(calendar=USFederalHolidayCalendar())
+    first = pd.Timestamp(year, month, 1)
+    d = first if bday.is_on_offset(first) else first + bday
+    return (d + bday * (n - 1)).date()
+
+
+def _shift_month(y: int, m: int, k: int) -> tuple[int, int]:
+    i = y * 12 + (m - 1) + k
+    return i // 12, i % 12 + 1
+
+
+def _nasdaq_row(spec, today: date | None = None) -> dict | None:
+    """가장 최근 발표(실제치 있는 것)의 한 줄. _one과 같은 형식."""
+    name, events, nth = spec
+    today = today or pd.Timestamp.now(tz="America/New_York").date()
+    for back in range(3):  # 이번 달 → 지난달 → 지지난달 발표 중 실제치가 있는 가장 최근 것
+        y, m = _shift_month(today.year, today.month, -back)
+        day = nth_business_day(y, m, nth)
+        if day > today:
+            continue
+        ev = next((e for e in (find_event(day, n, None) for n in events) if e), None)
+        if not ev or ev["actual"] is None:
+            continue
+        a, c, prev = ev["actual"], ev["consensus"], ev["previous"]
+        timed = release_time_kst(day, ev.get("time"))
+        ny, nm = _shift_month(y, m, 1)
+        nxt = nth_business_day(ny, nm, nth)
+        ry, rm = _shift_month(y, m, -1)  # 기준월 = 발표 전달
+        diff = a - c if c is not None else 0.0
+        label = "-" if c is None else "= 부합" if abs(diff) < 0.05 else f"{'▲ 상회' if diff > 0 else '▼ 하회'} {diff:+.1f}"
+        return {"지표": name, "발표": pd.Timestamp(timed or day), "최신": f"{a:.1f}",
+                "예상": f"{c:.1f}" if c is not None else "-", "서프라이즈": label, "_surprise": diff, "_warn": "",
+                "_notime": timed is None, "이전": f"{prev:.1f}" if prev is not None else "-",
+                "기준": f"{ry % 100:02d}년 {rm}월", "다음 발표": f"{nxt:%m/%d}",
+                "_delta": a - prev if prev is not None else 0.0, "_next": nxt, "_flash": False}
+    return None
+
+
 @st.cache_data(ttl=config.TTL_MACRO, show_spinner=False, max_entries=20)
 def get_recent_indicators(bucket: int = 0) -> pd.DataFrame:
     """bucket: refresh_bucket() — 발표 시간대에 캐시를 2분으로 줄이는 용도."""
-    return _table(RECENT_INDICATORS)
+    df = _table(RECENT_INDICATORS)
+    extra = []
+    for spec in NASDAQ_INDICATORS:
+        try:
+            row = _nasdaq_row(spec)
+        except Exception:
+            row = None
+        if row:
+            extra.append(row)
+    return pd.concat([df, pd.DataFrame(extra)], ignore_index=True) if extra else df
 
 
 # 매크로 화면 탭별 발표 현황 (형식은 RECENT_INDICATORS와 같음, Nasdaq 지표명 None = 컨센서스 없음)

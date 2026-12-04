@@ -311,7 +311,7 @@ def _flow_section(window, attr, noise_bp, since_c, common_end, premium_like, d2,
             st.caption("주식·채권 상관 차트: 데이터 없음")
 
 
-# ── 맨 위 요약: 금리 수준 (오늘의 시황 카드 형식) ────────────────
+# ── 맨 위 요약: 금리 수준 (데일리 브리핑 카드 형식) ────────────────
 _WEEK = "월화수목금토일"
 
 

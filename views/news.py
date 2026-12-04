@@ -22,7 +22,7 @@ if news.empty:
 st.caption(f"조회 시각 {datetime.now():%Y-%m-%d %H:%M} · 10분마다 갱신 · 총 {len(news)}건 (중복 제거) · "
            "주제는 제목·요약 키워드로 자동 분류")
 
-# ── 오늘의 이슈 (AI 요약, 오늘의 시황과 같은 것 · 추가 AI 호출 없음) ──────────
+# ── 오늘의 이슈 (AI 요약, 데일리 브리핑과 같은 것 · 추가 AI 호출 없음) ──────────
 summary = load_news_summary()
 if summary and summary.get("issues"):
     made = pd.Timestamp(summary["generated_at"])

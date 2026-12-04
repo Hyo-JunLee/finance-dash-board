@@ -568,7 +568,7 @@ def render_issues(payload: dict, per_region: int = 5) -> None:
     st.html(_ISSUE_CSS + f'<div class="is-cols">{"".join(cols)}</div>')
 
 
-# ── 오늘의 시황 카드용 미니 차트 (x축 날짜 표시) ───────
+# ── 데일리 브리핑 카드용 미니 차트 (x축 날짜 표시) ───────
 def _range_labels(fig, lo: float, hi: float, unit: str = "") -> int:
     """차트 오른쪽 바깥에 기간 최고·최저값만 작게 (세로 축 대신). 필요한 오른쪽 여백(px)을 돌려준다.
     자릿수는 최고−최저 폭에 맞춰 (지수 0자리, 환율 1자리, 금리 3자리 정도)."""
@@ -676,7 +676,7 @@ def render_brief_cards(cards: dict, kinds: tuple) -> None:
 
 
 
-# ── 시세 카드 맥락 (1년 범위 막대·기간 변화·이례적 변동) — 오늘의 시황·미국 증시 공용 ──
+# ── 시세 카드 맥락 (1년 범위 막대·기간 변화·이례적 변동) — 데일리 브리핑·미국 증시 공용 ──
 Z_ALERT = 2.0  # 오늘 변화가 1년 일간 변동(표준편차)의 이 배수를 넘으면 '이례적'
 CONTEXT_CSS = """<style>
 .cx { font-size:.74rem; line-height:1.35; margin-top:-.35rem; }
@@ -888,7 +888,7 @@ def release_board(df, note: str = "", today=None, dense: bool = False) -> None:
         when, new = _released(latest["발표"], bool(latest.get("_notime", True)), today)
         nxt, dd = _dday(first.get("_next"), today)
         period = " · ".join(dict.fromkeys(g["기준"]))
-        # 오늘의 시황(dense): 지표 이름 밑에 기준 기간과 발표 시각을 함께
+        # 데일리 브리핑(dense): 지표 이름 밑에 기준 기간과 발표 시각을 함께
         sub = f"{_esc(period)} 기준" + (f" · {when} 발표" if dense and when != "-" else "")
         name_cell = (f'<div class="rb-name-cell"><div class="rb-name">{_esc(name)}</div>'
                      f'<div class="rb-sub">{sub}</div></div>')
@@ -903,7 +903,7 @@ def release_board(df, note: str = "", today=None, dense: bool = False) -> None:
     st.html(RELEASE_CSS + f'<div class="rb{" dense" if dense else ""}">{head}{"".join(rows)}</div>')
     warns = df.loc[df["_warn"] != "", ["지표", "_warn"]]
     st.caption(
-        "최신: FRED · 예상(컨센서스): Nasdaq 경제 캘린더 · 상회/하회는 같은 출처(Nasdaq)의 실제치와 예상치로 판정 "
+        "최신: FRED (ISM은 FRED에 없어 Nasdaq 캘린더·ISM 보도자료) · 예상(컨센서스): Nasdaq 경제 캘린더 · 상회/하회는 같은 출처(Nasdaq)의 실제치와 예상치로 판정 "
         "(빨강 = 예상보다 높음, 파랑 = 낮음, 좋고 나쁨 판단 아님) · 🆕 = 최근 3일 안 발표 · 주황 D-day = 3일 안 발표 예정 · "
         "⚡속보 = FRED 반영 전 Nasdaq 발표치(보통 발표 후 5분 안, FRED에 올라오면 자동 교체)"
         + (f" · {note}" if note else "")

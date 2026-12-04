@@ -1,7 +1,7 @@
 """10분마다 실행 (launchd, scripts/install_alerts.sh): 이례적 변동 알림 + 미국 지표 발표 AI 해석.
 
 1) 이례적 변동 휴대폰 알림 (텔레그램 봇)
-- 오늘의 시황 카드 항목 중 오늘 변화가 평소 하루 변동의 Z_ALERT배(⚡와 같은 기준) 이상이면 보낸다
+- 데일리 브리핑 카드 항목 중 오늘 변화가 평소 하루 변동의 Z_ALERT배(⚡와 같은 기준) 이상이면 보낸다
 - 같은 항목·같은 기준일·같은 방향은 한 번만 (.cache/alert_state.json)
 - 시간대 제한 없이 생기는 즉시 보냄 (미국장 새벽 변동 포함)
 - .env에 TELEGRAM_BOT_TOKEN·TELEGRAM_CHAT_ID가 없으면 보내지 않는다

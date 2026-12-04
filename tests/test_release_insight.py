@@ -29,8 +29,9 @@ def test_check_and_run_waits_30min_and_runs_once(tmp_path, monkeypatch):
     import data.consensus as dc
     monkeypatch.setattr(dc, "fetch_day", lambda d: ROWS if d == DAY else [])
     monkeypatch.setattr(ri, "market_reaction", lambda t: [])
-    monkeypatch.setattr(ri, "build_facts", lambda t, g, r, fed=None: "facts")
+    monkeypatch.setattr(ri, "build_facts", lambda t, g, r, fed=None, detail=None: "facts")
     monkeypatch.setattr(ri, "fed_reaction", lambda t, after: [])
+    monkeypatch.setattr(ri, "detail_reaction", lambda t, rows: [])
     calls, sent = [], []
     monkeypatch.setattr(ri, "interpret", lambda f: (calls.append(f) or {"headline": "h", "result": "r", "meaning": "m",
                                                                          "fed": "f", "market": "k"}, {}))
@@ -56,6 +57,7 @@ def test_close_reaction_added_once_after_us_close(tmp_path, monkeypatch):
     monkeypatch.setattr(ri, "market_reaction", lambda t, minutes=30, until=None: seen.setdefault("until", until) and
                         ["- 미 10년물: 4.850% → 4.900% (+5.0bp)"])
     monkeypatch.setattr(ri, "fed_reaction", lambda t, after: ["- 12/09 회의 인상 확률: 60% → 75% (+15%p) · 그 회의까지 누적 +15bp → +19bp"])
+    monkeypatch.setattr(ri, "detail_reaction", lambda t, rows: [])
     monkeypatch.setattr(ri, "interpret_close", lambda f: (seen.setdefault("facts", f), "30분 뒤보다 상승폭이 커짐.")[1])
     sent = []
     ri.check_and_run(datetime(2026, 11, 25, 16, 0, tzinfo=ri.NY), send=sent.append)   # 16:20 전 → 아직
@@ -87,8 +89,9 @@ def test_waits_for_other_key_indicator_up_to_90min(tmp_path, monkeypatch):
     import data.consensus as dc
     monkeypatch.setattr(dc, "fetch_day", lambda d: rows if d == DAY else [])
     monkeypatch.setattr(ri, "market_reaction", lambda t: [])
-    monkeypatch.setattr(ri, "build_facts", lambda t, g, r, fed=None: "facts")
+    monkeypatch.setattr(ri, "build_facts", lambda t, g, r, fed=None, detail=None: "facts")
     monkeypatch.setattr(ri, "fed_reaction", lambda t, after: [])
+    monkeypatch.setattr(ri, "detail_reaction", lambda t, rows: [])
     monkeypatch.setattr(ri, "interpret", lambda f: ({"headline": "h", "result": "r", "meaning": "m", "fed": "f",
                                                      "market": "k"}, {}))
     ny = lambda h, m: datetime(2026, 11, 25, h, m, tzinfo=ri.NY)

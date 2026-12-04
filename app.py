@@ -10,7 +10,7 @@ st.html("<style>[data-testid='stMetricValue'] { font-size: clamp(1.35rem, 2.1vw,
         "[data-testid='stMainBlockContainer'] { padding-top: 3.8rem; }</style>")
 
 pages = [
-    st.Page("views/overview.py", title="오늘의 시황", icon="🏠", default=True),
+    st.Page("views/overview.py", title="데일리 브리핑", icon="🏠", default=True),
     st.Page("views/portfolio.py", title="내 포트폴리오", icon="💼"),
     st.Page("views/korea.py", title="국내 증시", icon="🇰🇷"),
     st.Page("views/global_markets.py", title="미국 증시", icon="🇺🇸"),

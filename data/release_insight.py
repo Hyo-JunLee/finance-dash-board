@@ -62,7 +62,9 @@ SYSTEM = """너는 미국 매크로·채권 이코노미스트다. 방금 발표
 항목
 - headline: 결론 한 줄. 지표 이름은 제목에 이미 있으니 쓰지 말고, 무슨 신호인지 → 시장이 어떻게 받았는지.
   (예: "노동수요 다시 강해짐 → 인하 기대 후퇴, 금리↑ 달러↑ 주식↓")
-- meaning: 의미 — 추세(최근 몇 달 흐름, 근원 vs 헤드라인)에서 어떤 신호인지
+- meaning: 의미 — 추세(최근 몇 달 흐름, 근원 vs 헤드라인)에서 어떤 신호인지. 입력에 '세부 항목'이 있으면
+  헤드라인을 움직인 항목을 근거로 짚는다 (CPI: 주거비·슈퍼코어·상품, PPI: 서비스·유통 마진, 고용: 업종 쏠림·수정치·참가율).
+  세부 항목을 전부 나열하지 말고 결론을 바꾸는 1~2개만
 - fed: 연준·금리 함의 — 인하/동결/인상 기대와 2년물·10년물 방향. 입력에 'FOMC 회의별 확률 변화'가 있으면
   그 숫자(예: "1월 인상 확률 67% → 70%")를 근거로 쓴다. 변화가 0~2%p면 "확률은 거의 그대로"처럼 짧게
 - market: 시장 반응·다음 확인 — 발표 후 30분 금리·달러·선물 움직임과 다음에 볼 지표/일정"""
@@ -163,7 +165,17 @@ def fed_reaction(t: datetime, after: datetime) -> list[str]:
         return []
 
 
-def build_facts(t: datetime, rows: list[dict], reaction: list[str], fed: list[str] | None = None) -> str:
+def detail_reaction(t: datetime, rows: list[dict]) -> list[str]:
+    """CPI·PPI·고용 세부 항목 (BLS). 실패하면 빈 목록 → 헤드라인만으로 해석."""
+    try:
+        from data.bls_detail import detail_lines
+        return detail_lines(t, [r["eventName"] for r in rows])
+    except Exception:
+        return []
+
+
+def build_facts(t: datetime, rows: list[dict], reaction: list[str], fed: list[str] | None = None,
+                detail: list[str] | None = None) -> str:
     kst = t.astimezone(ZoneInfo("Asia/Seoul"))
     lines = [f"발표 시각: 미 동부 {t:%Y-%m-%d %H:%M} (한국 {kst:%m/%d %H:%M})", "", "이번 발표 (지표 | 실제 | 예상 | 이전):"]
     lines += [f"- {r['eventName'].strip()} | {_clean(r.get('actual'))} | {_clean(r.get('consensus'))} | "
@@ -171,6 +183,8 @@ def build_facts(t: datetime, rows: list[dict], reaction: list[str], fed: list[st
     ctx = _fred_context(rows)
     if ctx:
         lines += ["", "FRED 최근 추이 (최근 6개, 이번 발표분이 이미 반영됐을 수 있음):"] + ctx
+    if detail:
+        lines += ["", "세부 항목 (BLS 공식):"] + detail
     lines += ["", "발표 전후 30분 시장 반응 (발표 5분 전 → 30분 뒤):"] + (reaction or ["- (자료 없음)"])
     if fed:
         lines += ["", "FOMC 회의별 확률 변화 (연방기금금리 선물, FedWatch 방식, 발표 5분 전 → 30분 뒤 · 지연 시세):"] + fed
@@ -355,7 +369,7 @@ def check_and_run(now: datetime | None = None, send=None, log=None, channel=None
                 continue
             if now < t + MAX_WAIT and pending(group):  # 한 지표만으로 해석하고 끝내지 않게
                 continue
-            facts = build_facts(t, group, market_reaction(t), fed_reaction(t, t + WAIT))
+            facts = build_facts(t, group, market_reaction(t), fed_reaction(t, t + WAIT), detail_reaction(t, group))
             data, meta = interpret(facts)
             kst = t.astimezone(ZoneInfo("Asia/Seoul"))
             ins = {"slot": key, "when_kst": f"{kst:%m/%d %H:%M}", "created": datetime.now(NY).isoformat(timespec="seconds"),
