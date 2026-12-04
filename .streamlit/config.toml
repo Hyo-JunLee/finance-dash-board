@@ -4,3 +4,7 @@ primaryColor = "#4C9AFF"
 
 [server]
 runOnSave = true
+
+[client]
+# Deploy 버튼·개발자 메뉴 숨김 (상단 바의 새로고침·이름과 겹침)
+toolbarMode = "minimal"

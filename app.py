@@ -7,7 +7,9 @@ st.set_page_config(page_title="Macro Desk", page_icon="📈", layout="wide")
 # 카드 숫자가 좁은 화면에서 '5,064…'처럼 잘리지 않게 화면 폭에 맞춰 줄어들게
 # 상단 메뉴 아래 기본 여백(약 6rem)을 줄여 첫 화면에 더 많이 보이게
 st.html("<style>[data-testid='stMetricValue'] { font-size: clamp(1.35rem, 2.1vw, 2.25rem); }"
-        "[data-testid='stMainBlockContainer'] { padding-top: 3.8rem; }</style>")
+        "[data-testid='stMainBlockContainer'] { padding-top: 3.8rem; }"
+        # 상단 바의 '실행 중'(자전거 아이콘)·Stop 표시 숨김: 1분 자동 갱신마다 떠서 새로고침 버튼·이름과 겹침
+        "[data-testid='stStatusWidget'] { display: none; }</style>")
 
 pages = [
     st.Page("views/overview.py", title="데일리 브리핑", icon="🏠", default=True),
@@ -33,4 +35,11 @@ if not config.PUBLIC_MODE:  # 공유용 화면에선 숨김 (여럿이 누르면
             st.cache_data.clear()
             st.rerun()
 
+# 상단 바 오른쪽에 프로그램 이름 (새로고침 버튼 왼쪽 · 공유용은 버튼이 없어 그 자리). 좁은 화면에선 메뉴와 겹쳐 숨김
+_brand_right = "3.8rem" if config.PUBLIC_MODE else "11.2rem"
+st.html(f"<style>.md-brand {{ position:fixed; top:.95rem; right:{_brand_right}; z-index:999991; font-weight:700; "
+        "font-size:1rem; letter-spacing:.04em; color:rgba(255,255,255,.85); pointer-events:none; }"
+        ".md-brand span { color:#9b7be0; }"
+        "@media (max-width: 1100px) { .md-brand { display:none; } }</style>"
+        "<div class='md-brand'><span>◆</span> Macro Desk</div>")
 page.run()
