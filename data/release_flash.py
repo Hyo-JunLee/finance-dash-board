@@ -27,10 +27,14 @@ NAME_KO = {
     "ism services pmi": "ISM 서비스업 PMI",
     "average hourly earnings": "시간당 임금 (전월비)", "average hourly earnings (yoy)": "시간당 임금 (전년비)",
     "adp nonfarm employment change": "ADP 민간 고용", "s&p global services pmi": "S&P 서비스업 PMI",
+    "michigan consumer sentiment": "미시간대 소비자심리", "michigan 1-year inflation expectations": "미시간대 1년 기대인플레",
+    "michigan 5-year inflation expectations": "미시간대 5년 기대인플레",
 }
 # 🧠 해석 대상(TRIGGERS) 외에 속보에만 더하는 지표: 고용 보고서의 임금, ADP 민간 고용(08:15 ET), S&P 서비스업 PMI(09:45 ET)
 EXTRA = {"average hourly earnings", "average hourly earnings (yoy)", "adp nonfarm employment change",
-         "s&p global services pmi"}
+         "s&p global services pmi",
+         # 미시간대 소비자심리·기대인플레 (10:00 ET, 월 2회 예비·확정) — 속보만, AI 해석 없음
+         "michigan consumer sentiment", "michigan 1-year inflation expectations", "michigan 5-year inflation expectations"}
 # 전월비·전년비가 같은 이름으로 두 줄 오는 지표 → 이전치 절댓값이 작은 쪽이 전월비
 DUAL = {"cpi", "core cpi", "ppi", "core ppi", "pce price index", "core pce price index", "retail sales",
         "average hourly earnings"}
