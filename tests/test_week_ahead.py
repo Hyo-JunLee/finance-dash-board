@@ -40,7 +40,8 @@ def test_build_message():
     kr = [{"d": date(2026, 12, 17), "name": "한은 금통위 (기준금리 결정)", "note": "통상 오전 10시 전후 발표"}]
     text = w.build(date(2026, 12, 14), date(2026, 12, 18), econ, fed, auc, kr)
     assert text.startswith("<b>🗓️ 이번 주 일정 · 12/14~12/18</b>\n")
-    assert " 22:30 🔴근원 PPI (전월비) (0.2% / 0.3%)" in text and " 00:00 🟠NAHB 주택시장지수 (- / 38)" in text
+    assert " 22:30 근원 PPI (전월비) (0.2% / 0.3%)" in text and " 00:00 NAHB 주택시장지수 (- / 38)" in text
+    assert "\n한국시간 · (예상 / 이전)\n" in text and "🔴" not in text and "🟠" not in text
     assert " 12/16(수) 02:00 월러 발언 · Economic Outlook" in text
     assert " 12/16(수) 03:00 20년물 입찰 (재발행) $13bn" in text
     assert " 12/17(목) 한은 금통위 (기준금리 결정) · 통상 오전 10시 전후 발표" in text

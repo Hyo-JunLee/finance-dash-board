@@ -156,7 +156,7 @@ def _day_head(d: date) -> str:
 def build(mon: date, fri: date, econ: list[dict], fed: list[dict], auctions: list[dict], kr: list[dict],
           fallback: bool = False, next_week: str | None = None) -> str:
     lines = [f"<b>🗓️ 이번 주 일정 · {mon:%m/%d}~{fri:%m/%d}</b>",
-             "시각 KST · (예상 / 이전)" + (" · 🔴 높음 🟠 중간" if not fallback else " · 주요 지표만 (Nasdaq 일정)")]
+             "한국시간 · (예상 / 이전)"]  # 중요도(높음·중간)는 거르는 데만 쓰고 표시는 안 함
     if econ:
         lines += ["", "📊 미국 경제지표"]
         for d in sorted({x["t"].date() for x in econ}):
@@ -165,7 +165,7 @@ def build(mon: date, fri: date, econ: list[dict], fed: list[dict], auctions: lis
                             key=lambda x: (x["t"], not x["name"].startswith("기준금리"), x["name"])):
                 vals = " / ".join(v or "-" for v in (x["cons"], x["prev"]))
                 vals = f" ({vals})" if (x["cons"] or x["prev"]) else ""
-                lines.append(f" {x['t']:%H:%M} {x['mark']}{x['name']}{vals}")
+                lines.append(f" {x['t']:%H:%M} {x['name']}{vals}")
     else:
         lines += ["", "📊 미국 경제지표: 일정 없음"]
     if fed:
