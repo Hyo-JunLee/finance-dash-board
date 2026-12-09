@@ -405,4 +405,8 @@ def check_and_run(send=None, log=None, now: datetime | None = None, channel=None
                 return None  # 재무부 금요일 종가가 아직 → 다음 점검
         except Exception:
             return None
+    if now.weekday() == 5 and now.hour < WAIT_UNTIL_KST:
+        from data.bond_view_schedule import weekly_pending
+        if weekly_pending(now):  # 정기 10년물 판단을 인용하려고 기다림 (실패가 3번이면 기다리지 않음, 15시 이후엔 진행)
+            return None
     return run(fri, send=send, log=log, channel=channel)

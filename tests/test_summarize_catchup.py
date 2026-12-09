@@ -69,3 +69,37 @@ def test_run_claude_rejects_placeholder(monkeypatch):
     ok = {"structured_output": {"headline": "연준 긴축이 텀 프리미엄을 키우는 국면", "views": []}}
     monkeypatch.setattr(summarize.subprocess, "run", fake_run(ok))
     assert summarize.run_claude("s", {}, "t", "i")[0]["headline"].startswith("연준")
+
+
+def test_run_claude_retries_once_on_bad_json(monkeypatch, tmp_path):
+    # 2026-12-05: 10년물 판단이 'Retry with valid JSON'으로 exit 1 → 곧바로 한 번 더, 실패 전문은 파일에
+    import json
+    import subprocess
+
+    import pytest
+
+    import summarize
+    monkeypatch.setattr(summarize, "ERROR_LOG", tmp_path / "claude_errors.log")
+    bad = subprocess.CompletedProcess([], 1, stdout='{"errors":["... Retry with valid JSON."]}', stderr="")
+    good = subprocess.CompletedProcess([], 0, stdout=json.dumps({"structured_output": {"headline": "연준 긴축이 텀 프리미엄을 키움"}}), stderr="")
+    calls = []
+
+    def seq(results):
+        def run(*a, **k):
+            calls.append(1)
+            return results[len(calls) - 1]
+        return run
+    monkeypatch.setattr(summarize.subprocess, "run", seq([bad, good]))
+    assert summarize.run_claude("s", {}, "t", "i")[0]["headline"].startswith("연준")
+    assert len(calls) == 2 and "Retry with valid JSON" in (tmp_path / "claude_errors.log").read_text()
+    calls.clear()  # 두 번 다 깨지면 실패 (세 번째는 안 함)
+    monkeypatch.setattr(summarize.subprocess, "run", seq([bad, bad, good]))
+    with pytest.raises(RuntimeError):
+        summarize.run_claude("s", {}, "t", "i")
+    assert len(calls) == 2
+    calls.clear()  # JSON 문제가 아닌 실패는 다시 하지 않음
+    other = subprocess.CompletedProcess([], 1, stdout="", stderr="rate limit")
+    monkeypatch.setattr(summarize.subprocess, "run", seq([other, good]))
+    with pytest.raises(RuntimeError):
+        summarize.run_claude("s", {}, "t", "i")
+    assert len(calls) == 1

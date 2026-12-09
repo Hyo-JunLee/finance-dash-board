@@ -201,3 +201,19 @@ def test_bond_view_weekly_due():
     assert bs.weekly_due(sat, datetime(2026, 12, 4, 8, 40, tzinfo=KST))
     assert not bs.weekly_due(sat, datetime(2026, 12, 5, 9, 10, tzinfo=KST))
     assert bs.next_weekly(datetime(2026, 12, 3, 12, 0, tzinfo=KST)) == datetime(2026, 12, 5, 9, 0, tzinfo=KST)
+
+
+def test_weekly_review_waits_for_bond_view(monkeypatch, tmp_path):
+    # 2026-12-05: 정기 판단이 실패한 사이 주간 리뷰가 먼저 작성돼 전날 판단을 인용함 → 기다리게
+    import json
+
+    from data import bond_view_schedule as bs
+    sat = datetime(2026, 12, 5, 10, 19, tzinfo=KST)
+    monkeypatch.setattr(bs, "ATTEMPTS", tmp_path / "a.json")
+    monkeypatch.setattr(bs, "last_generated", lambda: datetime(2026, 12, 4, 23, 16, tzinfo=KST))
+    assert bs.weekly_pending(sat)
+    (tmp_path / "a.json").write_text(json.dumps({"key": "2026-12-05|주간 정기", "n": 3}))
+    assert not bs.weekly_pending(sat)  # 3번 다 실패했으면 기다리지 않음
+    monkeypatch.setattr(bs, "last_generated", lambda: datetime(2026, 12, 5, 10, 30, tzinfo=KST))
+    (tmp_path / "a.json").write_text("{}")
+    assert not bs.weekly_pending(sat.replace(hour=10, minute=40))  # 정기 판단 완료

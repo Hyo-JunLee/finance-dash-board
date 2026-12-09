@@ -41,17 +41,56 @@ MODEL = "sonnet"
 COLLECTED = config.BASE_DIR / "collected"
 
 
+ERROR_LOG = COLLECTED / "claude_errors.log"  # 실패 때 claude 출력 전문 (alerts.log엔 마지막 500자만 남음)
+
+
+def _log_failure(instruction: str, attempt: int, r: subprocess.CompletedProcess) -> None:
+    try:
+        COLLECTED.mkdir(exist_ok=True)
+        with ERROR_LOG.open("a", encoding="utf-8") as f:
+            f.write(f"===== {datetime.now():%Y-%m-%d %H:%M:%S} · 시도 {attempt} · exit {r.returncode} · {instruction[:60]}\n"
+                    f"--- stdout\n{r.stdout}\n--- stderr\n{r.stderr}\n\n")
+    except Exception:
+        pass
+
+
+def _json_failure(r: subprocess.CompletedProcess) -> bool:
+    """구조화 출력(JSON)이 깨져 실패한 경우 — 2026-12-04·05 10년물 판단, 12-03 바이사이드 요약에서 간헐적으로 발생."""
+    if r.returncode != 0:
+        return "valid JSON" in (r.stdout or "") + (r.stderr or "")
+    try:
+        out = json.loads(r.stdout)
+    except ValueError:
+        return True
+    if out.get("is_error") or out.get("structured_output") is not None:
+        return False
+    try:
+        json.loads(out.get("result") or "")
+        return False
+    except (ValueError, TypeError):
+        return True
+
+
 def run_claude(system: str, schema: dict, text: str, instruction: str) -> tuple[dict, dict]:
-    """claude -p 헤드리스 실행. 반환: (JSON 결과, 실행 메타)."""
+    """claude -p 헤드리스 실행. 반환: (JSON 결과, 실행 메타).
+    JSON이 깨져 실패하면 곧바로 한 번 더 실행하고, 실패 출력 전문은 collected/claude_errors.log에 남긴다."""
     exe = shutil.which("claude") or "/opt/homebrew/bin/claude"
     cmd = [exe, "-p", instruction, "--model", MODEL, "--tools", "", "--strict-mcp-config",
            "--no-session-persistence", "--system-prompt", system,
            "--json-schema", json.dumps(schema, ensure_ascii=False), "--output-format", "json"]
-    r = subprocess.run(cmd, input=text, capture_output=True, text=True, timeout=600)
+    for attempt in (1, 2):
+        r = subprocess.run(cmd, input=text, capture_output=True, text=True, timeout=600)
+        bad_json = _json_failure(r)
+        if r.returncode != 0 or bad_json:
+            _log_failure(instruction, attempt, r)
+        if not (bad_json and attempt == 1):
+            break
+        log.warning("claude 응답 JSON 오류 → 바로 한 번 더 실행")
     if r.returncode != 0:
         raise RuntimeError(f"claude 실행 실패 (exit {r.returncode}): {(r.stderr or r.stdout)[-500:]}")
     out = json.loads(r.stdout)
     if out.get("is_error"):
+        _log_failure(instruction, attempt, r)
         raise RuntimeError(f"claude 오류: {str(out.get('result'))[:500]}")
     data = out.get("structured_output")
     if data is None:  # 구조화 출력 필드가 없으면 본문 텍스트에서 JSON을 읽는다

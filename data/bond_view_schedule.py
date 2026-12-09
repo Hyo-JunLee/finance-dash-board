@@ -49,6 +49,19 @@ def weekly_due(now: datetime, last: datetime | None) -> bool:
     return last is None or last < ready
 
 
+def weekly_pending(now: datetime) -> bool:
+    """토요일 정기 10년물 판단을 아직 못 만들었고 재시도 횟수도 남아 있음 → 주간 리뷰가 기다릴 때.
+    (2026-12-05: 판단이 JSON 오류로 실패한 사이 주간 리뷰가 먼저 작성돼 전날 이벤트 판단을 인용함)"""
+    now = now.astimezone(KST)
+    if not weekly_due(now, last_generated()):
+        return False
+    try:
+        state = json.loads(ATTEMPTS.read_text())
+    except Exception:
+        return True
+    return not (state.get("key") == f"{now:%Y-%m-%d}|주간 정기" and state.get("n", 0) >= MAX_ATTEMPTS)
+
+
 def event_reason(now: datetime, last: datetime | None, insights: list[dict], fomc: list[date],
                  ten_y: pd.Series | None) -> str | None:
     now = now.astimezone(KST)
