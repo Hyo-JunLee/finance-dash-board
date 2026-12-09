@@ -10,9 +10,10 @@
    (이 세 항목은 1)의 이례적 변동 점검에서 뺀다)
 4) 🏛️ FOMC 성명서 변화 요약 · 🗣️ 연준 인사 발언 판정 (data/fed_comms.py): 새로 나오면 claude -p 로 정리 → 화면·텔레그램
 4-1) 🇺🇸 베센트 재무장관 발언 (data/treasury_comms.py): 재무부 공식 발언·성명·증언·통화 요약 중 시장 관련만
+4-2) 🗓️ 이번 주 일정 (data/week_ahead.py): 일요일 20:00 KST 미국 지표(중요도 높음·중간)·연준 인사·국채 입찰·국내 일정
 5) 🧭 10년물 AI 판단 (data/bond_view_schedule.py): 토요일 정기 + CPI·고용·PCE·FOMC·10년물 급변 다음 날 아침만
 6) 📝 주간 채권·매크로 리뷰 (data/weekly_review.py): 토요일 09:00(KST) 이후 그 주 초안 작성 → 화면·텔레그램·collected/weekly/
-※ 1)·2)·3)·4)·4-1)·6)은 TELEGRAM_CHANNEL_ID(내 채널)가 있으면 채널에도 올림 (대시보드 주소 없이)
+※ 1)·2)·3)·4)·4-1)·4-2)·6)은 TELEGRAM_CHANNEL_ID(내 채널)가 있으면 채널에도 올림 (대시보드 주소 없이)
 
   python alerts.py            # 점검 후 보냄
   python alerts.py --test     # 테스트 메시지 1건
@@ -157,6 +158,12 @@ def main() -> int:
         treasury_comms.check(send=send if telegram else None, log=log, channel=channel)
     except Exception as e:
         log.exception(f"재무장관 발언 점검 실패: {e}")
+        failed = True
+    try:  # 🗓️ 이번 주 일정 (일요일 20:00 KST, data/week_ahead.py)
+        from data import week_ahead
+        week_ahead.check(send=send if telegram else None, channel=channel, log=log)
+    except Exception as e:
+        log.exception(f"주간 일정 실패: {e}")
         failed = True
     try:  # 🧭 10년물 AI 판단: 주간 정기(토) + 이벤트(CPI·고용·PCE·FOMC·10년물 급변) — 주간 리뷰보다 먼저 (리뷰가 인용)
         from data.bond_view_schedule import check_and_run as bond_view
