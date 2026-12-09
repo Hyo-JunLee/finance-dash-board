@@ -34,7 +34,9 @@ NAME_KO = {
 EXTRA = {"average hourly earnings", "average hourly earnings (yoy)", "adp nonfarm employment change",
          "s&p global services pmi",
          # 미시간대 소비자심리·기대인플레 (10:00 ET, 월 2회 예비·확정) — 속보만, AI 해석 없음
-         "michigan consumer sentiment", "michigan 1-year inflation expectations", "michigan 5-year inflation expectations"}
+         "michigan consumer sentiment", "michigan 1-year inflation expectations", "michigan 5-year inflation expectations",
+         # FOMC 기준금리 결정 (14:00 ET, 연준 성명서에서 직접) — 속보만, 성명서 요약·시장 반응은 🏛️ 메시지(data/fed_comms.py)
+         "fed interest rate decision"}
 # 전월비·전년비가 같은 이름으로 두 줄 오는 지표 → 이전치 절댓값이 작은 쪽이 전월비
 DUAL = {"cpi", "core cpi", "ppi", "core ppi", "pce price index", "core pce price index", "retail sales",
         "average hourly earnings"}
@@ -99,8 +101,26 @@ def _labels(group: list[dict]) -> dict[int, str]:
     return out
 
 
+def fed_line(r: dict) -> str:
+    """FOMC 결정: '• 연준 기준금리 4.00% ~ 4.25% (25bp 인상) (예상 4.00% ~ 4.25%) = 부합'.
+    범위는 성명서 값(r['range']), 없으면(Nasdaq 값) 상단 − 0.25%p. 변화는 Nasdaq 이전 상단 대비."""
+    from data.consensus import parse_value
+    hi, c, prev = parse_value(r.get("actual")), parse_value(r.get("consensus")), parse_value(r.get("previous"))
+    lo, hi = r.get("range") or (hi - 0.25, hi)
+    move = ""
+    if prev is not None:
+        bp = round((hi - prev) * 100)
+        move = f" ({abs(bp)}bp {'인상' if bp > 0 else '인하'})" if bp else " (동결)"
+    verdict = "" if c is None else " ▲상회" if hi > c + 1e-9 else " ▼하회" if hi < c - 1e-9 else " = 부합"
+    src = f" [{r['source']}]" if r.get("source") else ""
+    cons = f" (예상 {c - 0.25:.2f}% ~ {c:.2f}%)" if c is not None else ""  # 예상은 상단만 옴 → 범위 = 상단 − 0.25%p
+    return f"• 연준 기준금리 {lo:.2f}% ~ {hi:.2f}%{move}{cons}{verdict}{src}"
+
+
 def line(label: str, r: dict) -> str:
     from data.consensus import parse_value
+    if (r.get("eventName") or "").strip().lower() == "fed interest rate decision":
+        return fed_line(r)
     a, c = parse_value(r.get("actual")), parse_value(r.get("consensus"))
     cons, prev = (r.get("consensus") or "").strip(), (r.get("previous") or "").replace("&nbsp;", "").strip()
     meta = " · ".join(x for x in (f"예상 {cons}" if cons else "", f"이전 {prev}" if prev else "") if x)
