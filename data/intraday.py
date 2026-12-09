@@ -123,6 +123,15 @@ def session_bounds(s: pd.Series, market: str) -> tuple[pd.Timestamp, pd.Timestam
     return tuple(t.tz_convert(KST).tz_localize(None) for t in (start, end))
 
 
+def us_open_mark(session: tuple | None) -> list[tuple[pd.Timestamp, str]]:
+    """선물 1일 차트용: 그 세션 날짜의 미국 정규장 개장 09:30 ET (한국 시각 23:30, 서머타임 22:30) → [(시각, 라벨)]."""
+    if not session:
+        return []
+    ny_day = session[1].tz_localize(KST).tz_convert("America/New_York").normalize()  # 선물 세션 마감(17:00 ET) 날짜
+    t = (ny_day + pd.Timedelta(hours=9, minutes=30)).tz_convert(KST).tz_localize(None)
+    return [(t, f"{t:%H:%M} 개장")] if session[0] < t < session[1] else []
+
+
 @st.cache_data(ttl=120, show_spinner=False)
 def _cnbc_bars(symbol: str, span: str, n: int) -> pd.Series:
     """CNBC 차트 봉(span: 1D = 1분봉·진행 중 세션, 5D = 5분봉·최근 5거래일) 중 마지막 n개 세션. 세션 = 미 동부 18시 기준."""

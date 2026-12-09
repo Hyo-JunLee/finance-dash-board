@@ -8,7 +8,7 @@ from data.consensus import parse_value
 from data.econ_calendar import (actuals_bucket, ff_fetched_at, get_recent_indicators, get_week_actuals, get_week_calendar,
                                  refresh_bucket)
 from data.hyperliquid import is_weekend
-from data.intraday import session_bounds
+from data.intraday import session_bounds, us_open_mark
 from data.market import ALL_ITEMS, fmt_asof, get_snapshot
 from data.news import get_news, load_news_summary
 from data.telegram import load_summary, recent_posts
@@ -230,7 +230,8 @@ def _cards() -> None:
                 if intr is not None and len(intr) > 1:  # 1일·1주: 장중
                     if period == "1일":
                         bounds = session_bounds(intr, INTRADAY[key][2])
-                        show_chart(session_chart(intr, snap["chg"] >= 0, *bounds, base=snap["last"] - snap["chg"], unit=unit))
+                        show_chart(session_chart(intr, snap["chg"] >= 0, *bounds, base=snap["last"] - snap["chg"], unit=unit,
+                                                 marks=us_open_mark(bounds) if key in ("es", "nq") else None))
                     else:
                         show_chart(mini_chart(intr, intr.iloc[-1] >= intr.iloc[0], PERIODS[period], unit=unit))
                 else:

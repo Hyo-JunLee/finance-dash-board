@@ -582,8 +582,10 @@ def _range_labels(fig, lo: float, hi: float, unit: str = "") -> int:
     return 6 + 6 * max(len(t) for t in texts)
 
 
-def session_chart(s, up: bool, start, end, base: float | None = None, height: int = 96, unit: str = ""):
-    """1일 장중 차트: 가로축 = 장 시작~마감 고정, 지금까지만 선, 현재 위치 세로 점선, 전일 종가 가로 점선."""
+def session_chart(s, up: bool, start, end, base: float | None = None, height: int = 96, unit: str = "",
+                  marks: list | None = None):
+    """1일 장중 차트: 가로축 = 장 시작~마감 고정, 지금까지만 선, 현재 위치 세로 점선, 전일 종가 가로 점선.
+    marks: [(시각, 라벨)] 세로 실선 + 아래 라벨 (예: 미국 지수 선물의 정규장 개장)."""
     import plotly.graph_objects as go
 
     color = UP_COLOR if up else DOWN_COLOR
@@ -605,6 +607,10 @@ def session_chart(s, up: bool, start, end, base: float | None = None, height: in
         fig.add_annotation(x=last, y=1, yref="paper", yanchor="bottom", showarrow=False,
                            text=f"지금 {last:%H:%M} · {done:.0f}%", font=dict(size=9, color="rgba(255,255,255,0.75)"),
                            xanchor="right" if done > 70 else "left")
+    for x, text in marks or ():
+        fig.add_vline(x=x, line=dict(color="rgba(240,163,90,0.6)", width=1))
+        fig.add_annotation(x=x, y=0, yref="paper", yanchor="top", xanchor="center", showarrow=False,
+                           text=text, font=dict(size=9, color="#f0a35a"), yshift=-2)
     mid = start + (end - start) / 2
     # 양 끝 눈금은 그림 영역 밖으로 나가 잘리므로, 시각 라벨을 안쪽 정렬 주석으로 직접 단다 (시작 · 가운데 · 마감)
     for x, anchor, text in ((0, "left", f"{start:%H:%M} 시작"), (0.5, "center", f"{mid:%H:%M}"),
@@ -731,7 +737,7 @@ def context_html(snap: dict) -> str:
 
 
 def index_card(card_key: str, title: str, snap: dict, days: int, spark: pd.Series | None = None,
-               session: tuple | None = None) -> None:
+               session: tuple | None = None, marks: list | None = None) -> None:
     """지수 카드 (국내·미국 증시 공용): 현재값·전일 대비, 1년 범위 막대, 1주·1개월·YTD·1년 변화, 미니 차트.
     snap: last·chg·pct·series + card_context 결과(range·z·periods). 오늘 변화가 이례적이면 테두리를 주황색으로.
     spark: 차트 기간 1일·1주일 때 장중 시계열 (없으면 일봉에서 days일). 1일 차트 색은 전일 종가 대비 방향.
@@ -755,7 +761,8 @@ def index_card(card_key: str, title: str, snap: dict, days: int, spark: pd.Serie
         if len(spark) > 1:
             up = chg >= 0 if intraday and days <= 1 else spark.iloc[-1] >= spark.iloc[0]
             if intraday and days <= 1 and session:  # 1일: 장 시작~마감 고정 축 + 현재 위치 + 전일 종가 선
-                show_chart(session_chart(spark, up, *session, base=snap["last"] - chg, unit="%" if rate else ""))
+                show_chart(session_chart(spark, up, *session, base=snap["last"] - chg, unit="%" if rate else "",
+                                         marks=marks))
             else:
                 show_chart(mini_chart(spark, up, days, unit="%" if rate else ""))
         elif intraday:

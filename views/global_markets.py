@@ -9,7 +9,7 @@ from data import watchlist as wl
 from data.telegram import load_summary
 from data.earnings import KST_HINT, upcoming
 from data.hyperliquid import is_weekend
-from data.intraday import cnbc_intraday, session_bounds, us_intraday
+from data.intraday import cnbc_intraday, session_bounds, us_intraday, us_open_mark
 from data.market import SUMMARY_ITEMS, card_context, fmt_asof, get_snapshot
 from ui import (CONTEXT_CSS, how_to_read, DOWN_COLOR, UP_COLOR, Z_ALERT, expiry_line, index_card, line_chart, render_hl_section,
                 render_us_brief,
@@ -122,8 +122,9 @@ def _index_cards() -> None:
             index_card(f"fut_{key}", f"{'🟢 ' if live else ''}{snap['label']} · {fmt_asof(snap)}", snap,
                        INDEX_CHART_DAYS[idx_period], spark=_rate_intraday(key) if key in RATE_CNBC else
                        _intraday(SUMMARY_ITEMS[key][2]),
-                       session=(session_bounds(_rate_intraday(key), "fut") if key in RATE_CNBC and idx_period == "1일"
-                                else None if key in RATE_CNBC else _session(SUMMARY_ITEMS[key][2], "fut")))
+                       session=(sess := (session_bounds(_rate_intraday(key), "fut") if key in RATE_CNBC and idx_period == "1일"
+                                         else None if key in RATE_CNBC else _session(SUMMARY_ITEMS[key][2], "fut"))),
+                       marks=us_open_mark(sess) if key in ("es", "nq") else None)  # 지수 선물: 정규장 개장선
 
 
 
