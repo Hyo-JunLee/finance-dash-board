@@ -104,7 +104,7 @@ def _index_cards() -> None:
                 delta_color="off", delta_arrow="off", delta_description=when, border=True,
                 help=f"KOSPI·KOSDAQ 전 종목 중 상승 종목 비율 (상승 {up:,} · 하락 {down:,} · 보합 {flat:,}). "
                      "지수와 달리 대형주 영향이 없는 시장 폭(breadth) 지표")
-    # 국고채 금리: KRX 지표물 종가(다음 영업일 공개) + 그 사이엔 CNBC 장중 시세 (차트 1일·1주도 CNBC 5분봉)
+    # 국고채 금리: KRX 지표물 종가(다음 영업일 공개) + 그 사이엔 CNBC 장중 시세 (차트 1일 = CNBC 1분봉, 1주 = 15분봉)
     st.caption("**국고채 금리** · KRX 지표물 종가, 당일은 CNBC 장중 시세 (KRX 종가와 최대 1bp 안팎 차이)")
     for col, key in zip(st.columns(2), ["kr3y", "kr10y"]):
         snap = get_snapshot(key)

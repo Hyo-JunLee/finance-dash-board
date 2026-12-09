@@ -1,8 +1,9 @@
 """지수 카드 미니 차트용 장중 시계열 (차트 기간 1일·1주).
 
 - 국내: 네이버 증권 분봉 API (KOSPI·KOSDAQ·KPI200), 1분봉 → 1주는 10분 간격으로 줄임
-- 미국·해외: Yahoo 5분봉(1일) / 15분봉(1주) — 지수는 정규장, 환율·달러인덱스는 거의 24시간, 비트코인은 24시간
-- CME 선물(S&P·나스닥·금·WTI)과 미 국채 금리: CNBC 5분봉 (최근 5거래일), 실패하면 선물은 Yahoo로
+- 미국·해외: Yahoo 1분봉(1일) / 15분봉(1주) — 지수는 정규장, 환율·달러인덱스는 거의 24시간, 비트코인은 24시간
+- CME 선물(S&P·나스닥·금·WTI·구리)과 금리(미 국채·국고채): CNBC 1분봉(1일, 진행 중 세션) / 5분봉→15분(1주), 실패하면 선물은 Yahoo로
+  (2026-12-07 CNBC 1D.json이 1분봉을 주는 것 확인: 선물·US2Y·US10Y·KR10YT=RR)
   (2026-12-04 Yahoo가 CME 선물 전체를 12:35~14:00 KST 비워 둠 · CNBC는 같은 시간 끊김 없음)
 - 1일 = 마지막 거래일 장중(비트코인은 최근 24시간), 1주 = 최근 5거래일. 인덱스는 한국 시각(시간대 없음). 2분 캐시
 """
@@ -67,7 +68,7 @@ def us_intraday(tickers: tuple[str, ...], label: str) -> dict[str, pd.Series]:
 
 
 def _yahoo_intraday(tickers: tuple[str, ...], label: str) -> dict[str, pd.Series]:
-    period, interval = ("5d", "5m") if label == "1일" else ("5d", "15m")
+    period, interval = ("5d", "1m") if label == "1일" else ("5d", "15m")  # 1분봉은 최근 8일까지만
     df = download_closes(list(tickers), period=period, interval=interval, auto_adjust=False)
     if isinstance(df, pd.Series):
         df = df.to_frame(tickers[0])
@@ -123,19 +124,35 @@ def session_bounds(s: pd.Series, market: str) -> tuple[pd.Timestamp, pd.Timestam
 
 
 @st.cache_data(ttl=120, show_spinner=False)
-def cnbc_intraday(symbol: str, label: str) -> pd.Series:
-    """CNBC 5분봉 장중 시계열 (미 국채 금리·CME 선물, 최근 5거래일). 1주는 15분 간격으로 줄임. 세션 = 미 동부 18시 기준."""
-    bars = requests.get("https://ts-api.cnbc.com/harmony/app/charts/5D.json", params={"symbol": symbol},
+def _cnbc_bars(symbol: str, span: str, n: int) -> pd.Series:
+    """CNBC 차트 봉(span: 1D = 1분봉·진행 중 세션, 5D = 5분봉·최근 5거래일) 중 마지막 n개 세션. 세션 = 미 동부 18시 기준."""
+    bars = requests.get(f"https://ts-api.cnbc.com/harmony/app/charts/{span}.json", params={"symbol": symbol},
                         headers={"User-Agent": "Mozilla/5.0"}, timeout=15).json()["barData"]["priceBars"]
     s = pd.Series([float(b["close"]) for b in bars],
                   index=pd.to_datetime([b["tradeTime"] for b in bars], format="%Y%m%d%H%M%S")).sort_index()
     if s.empty:
-        raise RuntimeError(f"CNBC {symbol} 장중 데이터 빈 응답")
+        return s
     ny = s.index.tz_localize("America/New_York")
     session = (ny + pd.Timedelta(hours=6)).date
-    days = sorted(set(session))[-SESSIONS[label]:]
-    s = pd.Series(s.values, index=ny.tz_convert(KST).tz_localize(None))[pd.Index(session).isin(days)]
-    return s.resample("15min").last().dropna() if label == "1주" else s
+    days = sorted(set(session))[-n:]
+    return pd.Series(s.values, index=ny.tz_convert(KST).tz_localize(None))[pd.Index(session).isin(days)]
+
+
+def cnbc_intraday(symbol: str, label: str) -> pd.Series:
+    """CNBC 장중 시계열 (미 국채 금리·CME 선물·국고채). 1일 = 1분봉(1D, 못 받으면 5분봉), 1주 = 5분봉을 15분 간격으로."""
+    if label == "1일":
+        try:
+            s = _cnbc_bars(symbol, "1D", 1)
+        except Exception:
+            s = pd.Series(dtype=float)
+        if s.empty:  # 1D가 비면 (세션 사이·응답 오류) 5분봉의 마지막 세션
+            s = _cnbc_bars(symbol, "5D", 1)
+    else:
+        s = _cnbc_bars(symbol, "5D", SESSIONS[label])
+        s = s.resample("15min").last().dropna()
+    if s.empty:
+        raise RuntimeError(f"CNBC {symbol} 장중 데이터 빈 응답")
+    return s
 
 
 def spread(a: pd.Series, b: pd.Series, tolerance: pd.Timedelta = pd.Timedelta(minutes=10)) -> pd.Series:
