@@ -1387,6 +1387,50 @@ def fomc_summary_html(view: dict) -> str:
     return "".join(out)
 
 
+def presconf_html(d, rec: dict | None, url: str) -> str:
+    """🎙️ FOMC 기자회견 요약 (data/fomc_presconf.py가 저장한 것): 개회 발언 카드 + 질의응답 카드."""
+    e = html.escape
+    out = [FED_CSS]
+    rec = rec or {}
+    status = {"PRELIMINARY": "예비본 (개회 발언만)", "FINAL": "최종본 (질의응답 포함)"}.get(rec.get("status"), "")
+
+    def head(ai, title):
+        return (f'<div class="fc-head"><span class="fc-tone" style="background:{TONE_COLOR.get(ai["tone"], "#666")}">'
+                f'{e(ai["tone"])}</span>{e(title)} · {e(ai["headline"])}</div>')
+
+    op = rec.get("opening")
+    if op and op.get("headline"):
+        body = "".join(f'<div class="fc-pt">• {e(x)}</div>' for x in op["points"])
+        if op.get("projections"):
+            body += f'<div class="fc-pt">📊 <b>점도표·전망</b>: {e(op["projections"])}</div>'
+        if op.get("implication"):
+            body += f'<div class="fc-pt">📈 <b>함의</b>: {e(op["implication"])}</div>'
+        body += "".join(f'<div class="fc-q">{e(q["ko"])}<div class="en">“{e(q["en"])}”</div></div>' for q in op["quotes"])
+        out.append(f'<div class="fc-box">{head(op, "개회 발언")}{body}'
+                   f'<div class="fc-sub">AI 요약 · 성명서와 겹치는 내용은 뺌 · 인용·숫자는 녹취록 원문과 코드로 대조</div></div>')
+    qa = rec.get("qa")
+    if qa and qa.get("headline"):
+        body = ""
+        for x in qa["qas"]:
+            who = f' <span style="opacity:.6">({e(x["asker"])})</span>' if x["asker"] else ""
+            quote = f'<div class="fc-ev">“{e(x["quote_en"])}”</div>' if x["quote_en"] else ""
+            body += (f'<div class="fc-pt">❓ <b>{e(x["topic"])}</b>{who}<br>Q. {e(x["question"])}<br>'
+                     f'A. {e(x["answer"])}{quote}</div>')
+        if qa.get("surprise"):
+            body += f'<div class="fc-pt">⚡ <b>새 신호</b>: {e(qa["surprise"])}</div>'
+        if qa.get("implication"):
+            body += f'<div class="fc-pt">📈 <b>함의</b>: {e(qa["implication"])}</div>'
+        out.append(f'<div class="fc-box">{head(qa, "질의응답")}{body}'
+                   f'<div class="fc-sub">AI 요약 · 시장 관련 문답만 · 인용은 의장 답변 원문과 코드로 대조</div></div>')
+    elif op:
+        out.append('<div class="fc-sub">질의응답: 녹취록 최종본 대기 중 (올라오면 10분 안에 요약)</div>')
+    if not (op or qa):
+        out.append('<div class="fc-sub">기자회견 요약 없음 (녹취록이 아직 안 올라왔거나 요약 전)</div>')
+    out.append(f'<div class="fc-sub">출처: <a href="{e(url)}" target="_blank">연준 기자회견 녹취록 PDF</a>'
+               + (f" · {status}" if status else "") + "</div>")
+    return "".join(out)
+
+
 def speech_cards_html(items: list[dict]) -> str:
     from data.fed_comms import STANCE_LABEL, TOPIC_TONE
     e = html.escape
