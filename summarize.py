@@ -71,12 +71,23 @@ def _json_failure(r: subprocess.CompletedProcess) -> bool:
         return True
 
 
+# 모든 AI 요약 공통 문체 지침 (run_claude가 각 시스템 프롬프트 끝에 붙임)
+STYLE_RULES = """공통 문체 지침 (위 규칙과 함께 지킨다)
+- 번역투 금지: "~에 있어서", "~함에 따라", "~적인 측면에서", "~을 통한", 이중 피동("~되어지다"), 겹조사("~에서의", "~으로의")를 쓰지 않는다.
+  예: "금리 인상에 따라 달러가 오름" → "금리를 올려 달러가 오름" · "물가 측면에서 부담" → "물가에 부담" · "대화를 통한 해결" → "대화로 해결"
+- 모호한 표현을 단독으로 쓰지 않는다: "다소", "상당히", "일부", "우려됨", "주목됨" 같은 말은 근거나 숫자와 함께만 쓴다.
+  예: "물가 우려가 커짐" → "근원 CPI가 예상(0.2%)보다 높은 0.3%라 물가 우려가 커짐"
+- 일상적 비유·의인화·구어체를 쓰지 않는다: "시장이 놀람·겁먹음·환호함", "불난 집", "찬물을 끼얹음", "~인 셈", "꽤", "확" 같은 표현 금지.
+  단 금융에서 굳은 용어(시장이 반영함, 달러 강세, 인상 여지를 열어 둠, 매파·비둘기파, 위험 선호)는 그대로 쓴다.
+- 한자를 섞지 않는다: "에너지發" → "에너지발", "對중국" → "대중국"."""
+
+
 def run_claude(system: str, schema: dict, text: str, instruction: str) -> tuple[dict, dict]:
     """claude -p 헤드리스 실행. 반환: (JSON 결과, 실행 메타).
     JSON이 깨져 실패하면 곧바로 한 번 더 실행하고, 실패 출력 전문은 collected/claude_errors.log에 남긴다."""
     exe = shutil.which("claude") or "/opt/homebrew/bin/claude"
     cmd = [exe, "-p", instruction, "--model", MODEL, "--tools", "", "--strict-mcp-config",
-           "--no-session-persistence", "--system-prompt", system,
+           "--no-session-persistence", "--system-prompt", f"{system}\n\n{STYLE_RULES}",
            "--json-schema", json.dumps(schema, ensure_ascii=False), "--output-format", "json"]
     for attempt in (1, 2):
         r = subprocess.run(cmd, input=text, capture_output=True, text=True, timeout=600)
