@@ -337,21 +337,25 @@ def event_chart(summ, current=None, current_label: str = "", title: str | None =
 
 
 def dual_axis_chart(left: dict, right: dict, title: str | None = None, left_unit: str = "", right_unit: str = "",
-                    height: int = 300):
-    """왼쪽 축 시리즈들(실선) + 오른쪽 축 시리즈들(점선). {이름: Series}."""
+                    height: int = 300, left_fmt: str = "+.0f", right_fmt: str = "+.0f", right_reverse: bool = False,
+                    zero_line: bool = True):
+    """왼쪽 축 시리즈들(실선) + 오른쪽 축 시리즈들(점선). {이름: Series}.
+    left_fmt·right_fmt: 마우스 값·눈금 형식 · right_reverse: 오른쪽 축 위아래 뒤집기 (반대로 움직이는 관계를 겹쳐 볼 때)."""
     import plotly.graph_objects as go
     fig = go.Figure()
     for (name, s), color in zip(left.items(), SERIES_COLORS):
         fig.add_scatter(x=s.index, y=s.values, name=name, mode="lines", line=dict(color=color, width=2),
-                        hovertemplate=f"%{{y:+.0f}}{left_unit}")
+                        hovertemplate=f"%{{y:{left_fmt}}}{left_unit}")
     for (name, s), color in zip(right.items(), ["rgba(255,255,255,0.75)", "#f0a35a"]):
         fig.add_scatter(x=s.index, y=s.values, name=name, mode="lines", yaxis="y2",
-                        line=dict(color=color, width=1.5, dash="dot"), hovertemplate=f"%{{y:+.0f}}{right_unit}")
-    fig.add_hline(y=0, line=dict(color=_MUTED, width=1))
+                        line=dict(color=color, width=1.5, dash="dot"), hovertemplate=f"%{{y:{right_fmt}}}{right_unit}")
+    if zero_line:
+        fig.add_hline(y=0, line=dict(color=_MUTED, width=1))
     fig = _base_layout(fig, title, left_unit, height, legend=True)
     fig.update_yaxes(showgrid=True, gridcolor=_GRID)
-    fig.update_layout(yaxis2=dict(overlaying="y", side="right", showgrid=False, ticksuffix=right_unit, tickformat=".0f",
-                                  zeroline=False, color=_MUTED))
+    fig.update_layout(yaxis2=dict(overlaying="y", side="right", showgrid=False, ticksuffix=right_unit,
+                                  tickformat=right_fmt.lstrip("+"), zeroline=False, color=_MUTED,
+                                  autorange="reversed" if right_reverse else True))
     return fig
 
 

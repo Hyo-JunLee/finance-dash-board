@@ -281,12 +281,149 @@ def _citi_surprise() -> None:
 
 
 st.html(RELEASE_CSS)  # 카드 배지·발표 현황 보드 공용 스타일
+def _safe(fn, what: str) -> None:
+    """차트 하나가 실패해도 탭 나머지는 그대로."""
+    try:
+        fn()
+    except Exception as e:
+        st.caption(f"{what}을(를) 불러오지 못했습니다: {str(e)[:80]}")
+
+
+def _liquidity() -> None:
+    """🏛️ 연준 유동성: 총자산(양적긴축) · 지급준비금 · 역레포 · 재무부 계좌(TGA)."""
+    def draw():
+        assets = m.fred("WALCL") / 1e6
+        res, rrp, tga = m.fred("WRESBAL") / 1e6, m.fred("RRPONTSYD") / 1e3, m.fred("WTREGEN") / 1e6
+        st.markdown("**💧 연준 유동성** · 금리 말고 대차대조표 쪽 긴축 강도 (조 달러, FRED 주간·일간)")
+        l, r = st.columns(2)
+        with l:
+            show_chart(line_chart({"연준 총자산": clip(assets)}, "연준 총자산 (줄면 양적긴축)", unit="T", decimals=2))
+        with r:
+            show_chart(line_chart({"지급준비금": clip(res), "역레포": clip(rrp), "재무부 계좌(TGA)": clip(tga)},
+                                  "은행 지급준비금 · 역레포 · TGA", unit="T", decimals=2))
+        how_to_read(
+            "**지급준비금** = 은행이 연준에 맡긴 돈 (시중 유동성의 바닥) · 너무 줄면 단기자금 금리가 튐 (2019년 9월 레포 사태)",
+            "**역레포·TGA**가 늘면 그만큼 지급준비금이 빠져나감 (역레포 = 머니마켓펀드 대기 자금, TGA = 재무부 현금)",
+            "총자산은 수요일 기준 주간 (목요일 오후 공개) · 역레포는 일간")
+    _safe(draw, "연준 유동성")
+
+
+def _wages() -> None:
+    """👷 임금 상승률: 평균 시간당 임금(월간) · 고용비용지수 임금(분기, 구성 변화 영향 적음)."""
+    def draw():
+        ahe, eci = m.fred("CES0500000003", "yoy"), m.fred("ECIWAG", "yoy")
+        show_chart(line_chart({"평균 시간당 임금": clip(ahe), "고용비용지수(ECI) 임금": clip(eci)},
+                              "임금 상승률 (전년비)", unit="%", decimals=1, hline=3.5,
+                              hline_label="약 3.5% = 물가 2%와 맞는 수준(생산성 1.5% 가정)"))
+    _safe(draw, "임금 상승률")
+
+
+def _ism() -> None:
+    """🏭 ISM 제조업·서비스업 PMI (Nasdaq 캘린더 발표치, 최근 약 2년 — FRED에서 ISM이 빠져 대신)."""
+    def draw():
+        man, svc = m.nasdaq_actuals("ISM 제조업 PMI"), m.nasdaq_actuals("ISM 서비스업 PMI")
+        if man.empty and svc.empty:
+            raise RuntimeError("발표치 없음")
+        show_chart(line_chart({"제조업": man, "서비스업": svc}, "ISM PMI (최근 약 2년, 발표일 기준)", decimals=1,
+                              hline=50, hline_label="50 = 확장·위축 경계"))
+    _safe(draw, "ISM PMI")
+
+
+def _sloos() -> None:
+    """🌡️ 은행 대출태도 (연준 SLOOS, 분기): 기준을 강화한 은행 비율 − 완화한 은행 비율."""
+    def draw():
+        show_chart(line_chart({"기업대출 (대·중견)": clip(m.fred("DRTSCILM")), "기업대출 (소기업)": clip(m.fred("DRTSCIS")),
+                               "신용카드": clip(m.fred("DRTSCLCC"))},
+                              "은행 대출태도 (기준 강화 − 완화, %p · 분기)", unit="%p", decimals=1, hline=0,
+                              hline_label="0 위 = 대출 조이는 은행이 더 많음"))
+    _safe(draw, "은행 대출태도")
+
+
+def _fx_commodities() -> None:
+    """💱 달러·원자재를 그 가격을 움직이는 거시 변수와 겹쳐 본다 (가격 카드는 데일리 브리핑)."""
+    from ui import dual_axis_chart
+    st.caption("가격 자체는 데일리 브리핑의 환율·원자재 카드 · 여기선 왜 움직였는지 보는 짝을 겹쳐 그림 (점선 = 오른쪽 축)")
+    vals = {}
+
+    def load():
+        y2, y10 = m.yields("2Y"), m.yields("10Y")
+        y2d = y2.groupby(y2.index.normalize()).last()
+        y10d = y10.groupby(y10.index.normalize()).last()
+        vals.update(dxy=m.yahoo("DX-Y.NYB"), gold=m.yahoo("GC=F"), copper=m.yahoo("HG=F"), wti=m.yahoo("CL=F"),
+                    real=m.fred("DFII10"), bei=m.breakeven_10y(), y10=y10d)
+        for key, sym in (("de", "DE2Y-DE"), ("jp", "JP2Y-JP")):
+            try:
+                f = m.cnbc_history(sym)
+                vals[key] = (y2d.reindex(f.index, method="ffill") - f).dropna()
+            except Exception:
+                vals[key] = pd.Series(dtype=float)
+        cg = (vals["copper"] / vals["gold"].reindex(vals["copper"].index, method="ffill") * 1000).dropna()
+        vals["cg"] = cg
+    try:
+        load()
+    except Exception as e:
+        st.caption(f"달러·원자재 데이터를 불러오지 못했습니다: {str(e)[:80]}")
+        return
+    v = vals
+    c = st.columns(6)
+    with c[0]:
+        kpi("달러인덱스", v["dxy"])
+    with c[1]:
+        kpi("미−독 2년 금리차", v["de"], unit="%p", delta_unit="bp", delta_scale=100, delta_decimals=0,
+            help="미국 2년물 − 독일 2년물 (CNBC) · 달러/유로를 움직이는 정책 금리 기대 차이")
+    with c[2]:
+        kpi("10년 실질금리", v["real"], unit="%", delta_unit="bp", delta_scale=100, delta_decimals=0,
+            help="물가연동채(TIPS) 10년물 · 금을 들고 있을 때 포기하는 실질 수익")
+    with c[3]:
+        kpi("금 ($/oz)", v["gold"], decimals=0)
+    with c[4]:
+        kpi("구리/금 비율 (×1000)", v["cg"], decimals=3, help="구리($/lb) ÷ 금($/oz) × 1000 · 오르면 성장 기대")
+    with c[5]:
+        kpi("WTI ($/bbl)", v["wti"])
+    l, r = st.columns(2)
+    with l:
+        right = {k: clip(s) for k, s in (("미−독 2년 금리차", v["de"]), ("미−일 2년 금리차", v["jp"])) if len(s)}
+        show_chart(dual_axis_chart({"달러인덱스 (왼쪽)": clip(v["dxy"])}, right, "달러인덱스 vs 미국−독일·일본 2년물 금리차",
+                                   left_fmt=".1f", right_fmt=".2f", right_unit="%p", zero_line=False))
+    with r:
+        show_chart(dual_axis_chart({"금 (왼쪽, $)": clip(v["gold"])}, {"10년 실질금리 (오른쪽, 뒤집음)": clip(v["real"])},
+                                   "금 vs 10년 실질금리 (오른쪽 축 뒤집음: 실질금리 하락 = 위)",
+                                   left_fmt=",.0f", right_fmt=".2f", right_unit="%", right_reverse=True, zero_line=False))
+    l, r = st.columns(2)
+    with l:
+        show_chart(dual_axis_chart({"구리/금 비율 (왼쪽, ×1000)": clip(v["cg"])}, {"미 10년물 (오른쪽)": clip(v["y10"])},
+                                   "구리/금 비율 vs 미 10년물 (성장 기대)", left_fmt=".3f", right_fmt=".2f",
+                                   right_unit="%", zero_line=False))
+    with r:
+        show_chart(dual_axis_chart({"WTI (왼쪽, $)": clip(v["wti"])}, {"10년 기대인플레 (오른쪽)": clip(v["bei"])},
+                                   "WTI vs 10년 기대인플레(BEI)", left_fmt=".1f", right_fmt=".2f", right_unit="%",
+                                   zero_line=False))
+    how_to_read(
+        "**달러 vs 금리차**: 같이 움직이면 금리 기대가 달러를 끄는 것, 금리차와 따로 달러만 오르면 위험 회피 수요",
+        "**금 vs 실질금리**: 보통 반대로 움직임 (축을 뒤집어 같은 방향으로 보이게 함) · 둘이 벌어지면 중앙은행 매입·지정학 수요",
+        "**구리/금**: 경기 민감 금속 ÷ 안전자산 → 10년물과 함께 오르면 성장 기대로 금리가 오르는 것",
+        "**WTI vs BEI**: 유가가 기대인플레를 끌어올리면 연준이 물가 기대를 걱정할 근거",
+        "출처: 달러인덱스·금·구리·WTI = Yahoo 선물 종가 · 독일·일본 2년물 = CNBC (최근 2년 일별, 그 전 주별) · "
+        "실질금리 = FRED DFII10 · 미 국채 = 재무부 + CNBC")
+
+
+def _michigan() -> None:
+    """🔥 미시간대 기대인플레 1년·5년 (Nasdaq 발표치, 속보·확정 모두, 최근 약 2년)."""
+    def draw():
+        one, five = m.nasdaq_actuals("미시간대 1년 기대인플레"), m.nasdaq_actuals("미시간대 5년 기대인플레")
+        if one.empty and five.empty:
+            raise RuntimeError("발표치 없음")
+        show_chart(line_chart({"1년 후": one, "5년 후 (장기)": five}, "미시간대 소비자 기대인플레 (최근 약 2년)",
+                              unit="%", decimals=1, hline=2, hline_label="연준 목표 2%"))
+    _safe(draw, "미시간대 기대인플레")
+
+
 @st.fragment(run_every="60s")  # 1분마다 다시 그림: 발표 시간대엔 2분 캐시라 ⚡속보가 바로 반영, 그 밖엔 캐시 그대로라 가벼움
 def _body() -> None:
     from data.release_insight import load as load_insights
     render_release_insights(load_insights())
     _regime()
-    tabs = st.tabs(["🏛️ 통화정책", "🔥 물가", "👷 고용", "🏭 성장·소비", "🌡️ 금융 여건", "🎯 서프라이즈"])
+    tabs = st.tabs(["🏛️ 통화정책", "🔥 물가", "👷 고용", "🏭 성장·소비", "🌡️ 금융 여건", "💱 달러·원자재", "🎯 서프라이즈"])
 
     # ── 통화정책 (수익률 곡선·장단기 금리차는 채권 화면) ───────────────
     with tabs[0]:
@@ -356,6 +493,7 @@ def _body() -> None:
         with r:
             show_chart(line_chart({"2년물 − 기준금리": clip(gap)}, "시장이 반영한 정책 경로 (2년물 − 기준금리 중간값)",
                                   unit="bp", hline=0, hline_label="0 아래 = 인하 기대", decimals=0))
+        _liquidity()
         meetings = [d for d in fomc_meetings() if d >= today][:8]
         if meetings:
             st.caption("**FOMC 일정 (결정일)** · " + " · ".join(f"{d:%y/%m/%d}" for d in meetings)
@@ -412,6 +550,7 @@ def _body() -> None:
                 {"근원 상품": clip(m.fred("CUSR0000SACL1E", "yoy")), "주거": clip(m.fred("CUSR0000SAH1", "yoy")),
                  "주거 제외 서비스": clip(m.fred("CUSR0000SASL2RS", "yoy"))},
                 "근원 CPI 구성 (전년비)", unit="%", hline=0))
+        _michigan()
         how_to_read(
             "**3개월 연율** = 최근 3개월 상승률을 1년치로 환산 (연준이 '최근 추세'로 보는 숫자)",
             "**주거 제외 서비스** = CPI 서비스 중 주거비(임대료) 제외, 흔히 '슈퍼코어'에 가까운 개념")
@@ -455,6 +594,7 @@ def _body() -> None:
         with r:
             show_chart(line_chart({"자발적 이직률": clip(m.fred("JTSQUR"))}, "JOLTS 자발적 이직률 (노동시장 열기)",
                                   unit="%", decimals=1))
+        _wages()
         how_to_read(
             "**삼 법칙** = 실업률 3개월 평균이 직전 12개월 최저보다 몇 %p 올랐나 (0.5 이상이면 과거 침체와 거의 겹침)",
             "**자발적 이직률**이 높을수록 일자리를 쉽게 옮긴다는 뜻 = 임금 상승 압력")
@@ -498,6 +638,7 @@ def _body() -> None:
         with r:
             show_chart(line_chart({"CFNAI 3개월 평균": clip(m.fred("CFNAIMA3"))}, "시카고 연은 활동지수 (0 = 추세 성장)",
                                   hline=0, hline_label="−0.7 아래 = 침체 위험", decimals=2, height=330))
+        _ism()
 
     # ── 금융 여건 ────────────────────────────────────────
     with tabs[4]:
@@ -525,10 +666,15 @@ def _body() -> None:
             show_chart(line_chart({"하이일드": clip(hy), "투자등급": clip(ig)}, "회사채 신용 스프레드", unit="%p"))
         with r:
             show_chart(line_chart({"VIX": clip(vix)}, "VIX (주식 변동성)"))
+        _sloos()
         st.caption("신용 스프레드·NFCI는 무료 실시간 소스가 없어 FRED(1일\\~1주 지연) 사용")
 
-    # ── 서프라이즈 ───────────────────────────────────────
+    # ── 달러·원자재 (가격은 데일리 브리핑 카드, 여기선 거시 변수와 겹쳐 보기) ──────
     with tabs[5]:
+        _fx_commodities()
+
+    # ── 서프라이즈 ───────────────────────────────────────
+    with tabs[6]:
         _citi_surprise()
         st.divider()
         st.markdown("##### 발표별 서프라이즈 (최근 12주)")
