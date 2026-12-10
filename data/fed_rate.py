@@ -84,3 +84,52 @@ def fill_nasdaq_rows(release_day: date, rows: list[dict], now: datetime, fetch=N
             lo, hi = vals[key]
             x["actual"], x["range"], x["source"] = f"{hi:.2f}%", (lo, hi), "연준"  # actual = 상단 (Nasdaq 표기와 같게)
     return rows
+
+
+# ── 현재 목표 범위: 성명서 우선, 과거는 FRED ─────────────────────
+# FRED(DFEDTARU·L)는 하루 한 번(미 중부 07시경) 전날까지 갱신 → 결정 후 약 18시간 직전 범위가 남음.
+# 가장 최근 회의 성명서의 범위를 결정 다음 날(적용일)부터 오늘까지 FRED 뒤에 이어 붙인다.
+# FRED에 결정일 이후 변경이 이미 있으면(임시 회의 등) FRED를 그대로 따른다.
+def latest_statement_range(meetings: list[date] | None = None, now: datetime | None = None) -> dict | None:
+    """{'date': 결정일, 'lo', 'hi'} — 이미 발표된 가장 최근 정례 회의 성명서 기준. 못 읽으면 None."""
+    from data.fed_comms import released_meetings, statement
+    if meetings is None:
+        from data.macro_regime import fomc_meetings
+        meetings = fomc_meetings()
+    done = released_meetings(meetings, now)
+    for d in reversed(done[-2:]):  # 최근 회의 성명서를 못 읽으면 그 전 회의까지
+        try:
+            st = statement(d)
+        except Exception:
+            st = None
+        rng = target_range(st["paras"]) if st else None
+        if rng:
+            return {"date": d, "lo": rng[0], "hi": rng[1]}
+    return None
+
+
+def with_statement(upper, lower, meetings: list[date] | None = None, now: datetime | None = None, latest=None):
+    """FRED 상단·하단 시계열 → (상단, 하단, 출처 설명). FRED가 아직 반영 안 한 성명서 범위를 뒤에 붙인다."""
+    import pandas as pd
+    upper, lower = upper.dropna(), lower.dropna()
+    try:
+        latest = latest if latest is not None else latest_statement_range(meetings, now)
+    except Exception:
+        latest = None
+    if not latest or upper.empty:
+        return upper, lower, "FRED"
+    d = latest["date"]
+    eff = pd.Timestamp(d) + pd.Timedelta(days=1)  # 새 범위 적용일 = 결정 다음 날
+    if upper.index[-1] >= eff:  # FRED가 이미 반영 (또는 그 뒤 임시 변경까지 반영) → FRED
+        return upper, lower, "FRED"
+    today = pd.Timestamp((now or datetime.now(NY)).astimezone(NY).date())
+    days = pd.date_range(max(upper.index[-1] + pd.Timedelta(days=1), eff), max(today, eff), freq="D")
+    up = pd.concat([upper, pd.Series(latest["hi"], index=days)])
+    lo = pd.concat([lower, pd.Series(latest["lo"], index=days)])
+    return up, lo, f"연준 성명서 {d:%m/%d} (FRED 반영 전)"
+
+
+def fred_with_statement(meetings: list[date] | None = None, now: datetime | None = None):
+    """FRED에서 받아 성명서 범위를 이어 붙인 (상단, 하단, 출처)."""
+    from data.fred import fetch_series
+    return with_statement(fetch_series("DFEDTARU"), fetch_series("DFEDTARL"), meetings, now)

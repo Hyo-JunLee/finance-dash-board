@@ -287,7 +287,13 @@ def _body() -> None:
     # ── 통화정책 (수익률 곡선·장단기 금리차는 채권 화면) ───────────────
     with tabs[0]:
         from data.macro_regime import fomc_meetings, next_fomc
+        from data.fed_rate import with_statement
         upper, lower, y2 = m.fred("DFEDTARU"), m.fred("DFEDTARL"), m.yields("2Y")
+        try:
+            meetings_all = fomc_meetings()
+        except Exception:
+            meetings_all = []
+        upper, lower, rate_src = with_statement(upper, lower, meetings_all)  # 현재 범위는 성명서 우선 (FRED는 하루 늦음)
         mid = (upper + lower) / 2
         y2d = y2.groupby(y2.index.normalize()).last()
         gap = ((y2d - mid.reindex(y2d.index, method="ffill")) * 100).dropna()
@@ -297,7 +303,9 @@ def _body() -> None:
         with c[0]:
             st.metric("기준금리 (목표 범위)", f"{lower.iloc[-1]:.2f}~{upper.iloc[-1]:.2f}%",
                       f"직전 변경 {upper[upper.diff() != 0].index[-1]:%Y-%m-%d}", delta_color="off", delta_arrow="off",
-                      border=True, help="연방기금금리 목표 범위 (FRED DFEDTARL·DFEDTARU)")
+                      border=True, help="연방기금금리 목표 범위 · 현재 값은 가장 최근 FOMC 성명서(결정 직후 반영), "
+                                       "과거 흐름은 FRED DFEDTARL·DFEDTARU (하루 한 번 갱신) · "
+                                       f"지금 값 출처: {rate_src}")
         from data.fedwatch import fedwatch
         fw, fw_err = [], ""
         try:

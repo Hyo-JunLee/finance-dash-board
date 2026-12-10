@@ -43,3 +43,26 @@ def test_flash_line():
     assert line("x", hold) == "• 연준 기준금리 3.75% ~ 4.00% (동결) (예상 4.00% ~ 4.25%) ▼하회"  # Nasdaq 값: 범위 = 상단 − 0.25
     cut = {**hold, "actual": "3.50%", "consensus": ""}
     assert line("x", cut) == "• 연준 기준금리 3.25% ~ 3.50% (50bp 인하)"
+
+
+def test_with_statement_appends_until_fred_catches_up():
+    import pandas as pd
+    from datetime import date, datetime
+    from data.fed_rate import NY, with_statement
+    idx = pd.date_range("2026-12-07", "2026-12-09")
+    up, lo = pd.Series(4.0, index=idx), pd.Series(3.75, index=idx)
+    latest = {"date": date(2026, 12, 9), "lo": 4.0, "hi": 4.25}
+    now = datetime(2026, 12, 10, 1, 0, tzinfo=NY)
+    u, l, src = with_statement(up, lo, now=now, latest=latest)
+    assert u.iloc[-1] == 4.25 and l.iloc[-1] == 4.0 and u.index[-1] == pd.Timestamp("2026-12-10")
+    assert "성명서" in src
+    # 결정 당일 밤(아직 적용일 전)에도 새 범위를 보여 줌
+    u, _, _ = with_statement(up, lo, now=datetime(2026, 12, 9, 15, 0, tzinfo=NY), latest=latest)
+    assert u.iloc[-1] == 4.25
+    # FRED가 적용일을 반영하면 FRED 그대로
+    up2 = pd.concat([up, pd.Series([4.25], index=[pd.Timestamp("2026-12-10")])])
+    lo2 = pd.concat([lo, pd.Series([4.0], index=[pd.Timestamp("2026-12-10")])])
+    u, _, src = with_statement(up2, lo2, now=now, latest=latest)
+    assert src == "FRED" and len(u) == 4
+    # 성명서를 못 읽으면 FRED
+    assert with_statement(up, lo, now=now, latest={})[2] == "FRED"

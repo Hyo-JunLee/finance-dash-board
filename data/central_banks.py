@@ -168,7 +168,9 @@ def policy_rates() -> list[dict]:
         except Exception as e:
             out.append({"은행": name, "금리": "-", "값": None, "변경일": None, "변경폭": None, "출처": src,
                         "오류": str(e)[:60]})
-    add("연준", lambda: fetch_series("DFEDTARU"), lambda v: f"{v - 0.25:.2f}~{v:.2f}%", "FRED 목표 범위")
+    from data.fed_rate import fred_with_statement
+    add("연준", lambda: fred_with_statement()[0], lambda v: f"{v - 0.25:.2f}~{v:.2f}%",
+        "목표 범위 (성명서·FRED)")
     add("ECB", lambda: fetch_series("ECBDFR"), lambda v: f"{v:.2f}%", "예금금리 (FRED)")
     add("BOE", boe_rate, lambda v: f"{v:.2f}%", "Bank Rate (영란은행)")
     add("BOJ", lambda: boj_target(boj_call()), lambda v: f"{v:.2f}%", "콜금리로 추정 (일본은행)")

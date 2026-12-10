@@ -193,8 +193,8 @@ def build_facts(t: datetime, rows: list[dict], reaction: list[str], fed: list[st
     if fed:
         lines += ["", "FOMC 회의별 확률 변화 (연방기금금리 선물, FedWatch 방식, 발표 5분 전 → 30분 뒤 · 지연 시세):"] + fed
     try:  # 정책금리 맥락
-        from data.fred import fetch_series
-        upper = fetch_series("DFEDTARU").dropna().iloc[-1]
+        from data.fed_rate import fred_with_statement
+        upper = fred_with_statement()[0].iloc[-1]  # 결정 직후엔 FRED가 하루 늦어 성명서 범위로
         lines += ["", f"참고: 연준 기준금리 상단 {upper:.2f}%, 연준 물가 목표 2%"]
     except Exception:
         lines += ["", "참고: 연준 물가 목표 2%"]
