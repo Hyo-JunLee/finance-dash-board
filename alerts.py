@@ -9,6 +9,7 @@
 3) 미 국채 2년·10년 큰 변동 (data/rate_alerts.py): 하루 ±8/12/16bp, 30분 ±4bp, 10Y−2Y 하루 ±6bp
    (이 세 항목은 1)의 이례적 변동 점검에서 뺀다)
 4) 🏛️ FOMC 성명서 변화 요약 · 🗣️ 연준 인사 발언 판정 (data/fed_comms.py): 새로 나오면 claude -p 로 정리 → 화면·텔레그램
+4-0) 🎙️ FOMC 기자회견 (data/fomc_presconf.py): 연준 녹취록 PDF → 개회 발언 요약, 최종본이 오면 질의응답 요약
 4-1) 🇺🇸 베센트 재무장관 발언 (data/treasury_comms.py): 재무부 공식 발언·성명·증언·통화 요약 중 시장 관련만
 4-2) 🗓️ 이번 주 일정 (data/week_ahead.py): 일요일 20:00 KST 미국 지표(중요도 높음·중간)·연준 인사·국채 입찰·국내 일정
 5) 🧭 10년물 AI 판단 (data/bond_view_schedule.py): 토요일 정기 + CPI·고용·PCE·FOMC·10년물 급변 다음 날 아침만
@@ -152,6 +153,13 @@ def main() -> int:
         fed_comms.check_speeches(send=send if telegram else None, log=log, channel=channel)
     except Exception as e:
         log.exception(f"연준 커뮤니케이션 점검 실패: {e}")
+        failed = True
+    try:  # 🎙️ FOMC 기자회견 녹취록: 개회 발언 → 질의응답 (data/fomc_presconf.py)
+        from data import fomc_presconf
+        from data.macro_regime import fomc_meetings
+        fomc_presconf.check(fomc_meetings(), send=send if telegram else None, log=log, channel=channel)
+    except Exception as e:
+        log.exception(f"FOMC 기자회견 점검 실패: {e}")
         failed = True
     try:  # 🇺🇸 베센트 재무장관 공식 발언·성명·증언·통화 요약 (data/treasury_comms.py)
         from data import treasury_comms
