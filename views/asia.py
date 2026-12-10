@@ -42,6 +42,30 @@ def _card(key: str, snap: dict | None) -> None:
         st.html(f"<style>.st-key-asia_{key} {{ border-color:#f0a35a !important; }}</style>")
 
 
+def _hours(fig: go.Figure, key: str, day0: pd.Timestamp, y0: float, y1: float) -> None:
+    """1일 차트: 그 시장 줄 안에만 개장·마감 세로선과 점심 휴장 음영 (asia.HOURS, 한국 시각)."""
+    hrs = asia.HOURS.get(key)
+    if not hrs:
+        return
+    at = lambda hm: day0.normalize() + pd.Timedelta(hours=int(hm[:2]), minutes=int(hm[3:]))  # noqa: E731
+    if hrs.get("lunch"):
+        a, b = hrs["lunch"]
+        fig.add_shape(type="rect", xref="x", yref="paper", x0=at(a), x1=at(b), y0=y0, y1=y1, layer="below",
+                      fillcolor="rgba(255,255,255,0.05)", line=dict(width=0))
+        fig.add_annotation(xref="x", yref="paper", x=at(a) + (at(b) - at(a)) / 2, y=y0, yanchor="bottom",
+                           showarrow=False, text="점심 휴장", font=dict(size=9, color=_MUTED))
+    for kind, label in (("open", "개장"), ("close", "마감")):
+        hm = hrs.get(kind)
+        if not hm:
+            continue
+        x = at(hm)
+        fig.add_shape(type="line", xref="x", yref="paper", x0=x, x1=x, y0=y0, y1=y1,
+                      line=dict(color="rgba(240,163,90,0.55)", width=1))
+        fig.add_annotation(xref="x", yref="paper", x=x, y=y0, yanchor="bottom", showarrow=False,
+                           xanchor="left" if kind == "open" else "right", xshift=2 if kind == "open" else -2,
+                           text=f"{hm} {label}", font=dict(size=9, color="#f0a35a"))
+
+
 def _stacked(series: dict[str, pd.Series], snaps: dict, x0, x1, intraday: bool) -> go.Figure:
     """세로로 쌓은 차트 (가로축 하나 공유 → 마우스를 올린 시각에 모든 줄의 값이 함께 표시)."""
     keys = asia.ORDER  # 데이터가 없어도 줄은 남김 (항셍 개장 전 등 → 줄 위치가 바뀌지 않게)
@@ -59,8 +83,9 @@ def _stacked(series: dict[str, pd.Series], snaps: dict, x0, x1, intraday: bool) 
                             hoverinfo="skip")
             fig.add_annotation(xref="paper", yref="paper", x=0, y=top, xanchor="left", yanchor="top",
                                showarrow=False, font=dict(size=11, color=_MUTED),
-                               text=f"<b>{ALL_ITEMS[key][0]}</b> 이 구간 데이터 없음"
-                                    + (" (개장 10:30)" if key == "hsi" and period == "1일" else ""))
+                               text=f"<b>{ALL_ITEMS[key][0]}</b> 이 구간 데이터 없음")
+            if period == "1일":
+                _hours(fig, key, x0, top - h, top)
             continue
         rate = ALL_ITEMS[key][3] == "rate"
         # 기준: 1일 = 전일 종가(카드와 같은 값), 그 외 = 구간 첫 값
@@ -80,6 +105,8 @@ def _stacked(series: dict[str, pd.Series], snaps: dict, x0, x1, intraday: bool) 
         if period == "1일" and snap:  # 전일 종가 점선
             fig.add_shape(type="line", xref="x", yref=f"y{ax}", x0=x0, x1=x1, y0=base, y1=base,
                           line=dict(color=_MUTED, width=1, dash="dot"))
+        if period == "1일":
+            _hours(fig, key, x0, top - h, top)
         last = float(s.dropna().iloc[-1])
         pct = chg.dropna().iloc[-1]
         color = UP_COLOR if pct > 0 else DOWN_COLOR if pct < 0 else _MUTED
@@ -116,7 +143,7 @@ def _board() -> None:
                 _card(key, snaps[key])
 
     if period in ("1일", "1주"):
-        series = asia.intraday(period)
+        series = asia.pin_close(asia.intraday(period), snaps)  # 니케이·가권: 동시호가 공식 종가를 마감 시각에
         x0, x1 = asia.window(period)
         intraday = True
     else:
@@ -129,8 +156,8 @@ def _board() -> None:
         return
     missing = [ALL_ITEMS[k][0] for k in asia.ORDER if k not in series]
     if period == "1일":
-        st.caption(f"**{x0:%m/%d}({'월화수목금토일'[x0.weekday()]}) 아시아 세션** · 한국 시각 09:00\\~17:10 (항셍 마감 16:00 HKT + 동시호가) · "
-                   "대만은 10:00\\~14:30, 니케이 점심 11:30\\~12:30, 항셍 점심 13:00\\~14:00은 빈칸 · "
+        st.caption(f"**{x0:%m/%d}({'월화수목금토일'[x0.weekday()]}) 아시아 세션** · 한국 시각 09:00\\~17:10 · "
+                   "주황 세로선 = 각 시장 개장·마감 (한국 시각), 옅은 칸 = 점심 휴장 · "
                    "괄호 = 전일 종가 대비 (금리는 bp) · 점선 = 전일 종가"
                    + (f" · 아직 데이터 없음: {', '.join(missing)}" if missing else ""))
     else:

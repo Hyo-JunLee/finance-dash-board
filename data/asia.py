@@ -1,7 +1,7 @@
 """🌏 아시아 세션 탭: 아시아 지수 + 나스닥100 선물·미 10년물·금·달러/엔·원/달러를 같은 시간축에서 비교.
 
-- 순서(위→아래): KOSPI·KOSDAQ(네이버 실시간) · 니케이·대만 가권·항셍(Yahoo, 약 15~20분 지연)
-  · 나스닥100 선물·금(CNBC 5분봉, 실패하면 Yahoo) · 달러/엔·원/달러(Yahoo, 거의 24시간) · 미 10년물(CNBC, 아시아 시간에도 거래)
+- 순서(위→아래): KOSPI·KOSDAQ(네이버 실시간) · 니케이·대만 가권·항셍(Yahoo 1분봉, 약 15~20분 지연, 마감 후엔 공식 종가를 마감 시각에)
+  · 나스닥100 선물·금(CNBC 1분봉, 실패하면 Yahoo) · 달러/엔·원/달러(Yahoo, 거의 24시간) · 미 10년물(CNBC, 아시아 시간에도 거래)
 - 1일 가로축 = 한국 시각 09:00~17:10 (항셍 마감 16:00 HKT + 종가 동시호가). 장이 없는 시간은 빈칸
   · 니케이 점심 11:30~12:30, 항셍 점심 13:00~14:00, 대만 10:00~14:30만 거래 → 끊긴 구간은 선을 잇지 않음
 - 1주 = 최근 5개 아시아 거래일(평일) 09:00 ~ 마지막 날 17:10, 밤사이 24시간 상품의 움직임도 그대로
@@ -21,6 +21,11 @@ ORDER = ["kospi", "kosdaq", "nikkei", "twii", "hsi", "nq", "gold", "usdjpy", "us
 YAHOO = {"nikkei": "^N225", "twii": "^TWII", "hsi": "^HSI", "nq": "NQ=F", "gold": "GC=F",
          "usdjpy": "JPY=X", "usdkrw": "KRW=X"}
 NAVER = {"kospi": "KOSPI", "kosdaq": "KOSDAQ"}
+# 1일 차트에 표시할 거래 시간 (한국 시각, 아시아 시장은 서머타임 없음) · 개장 None = 차트 왼쪽 끝(09:00)과 겹쳐 생략
+HOURS = {"kospi": {"open": None, "close": "15:30"}, "kosdaq": {"open": None, "close": "15:30"},
+         "nikkei": {"open": None, "close": "15:30", "lunch": ("11:30", "12:30")},
+         "twii": {"open": "10:00", "close": "14:30"},
+         "hsi": {"open": "10:30", "close": "17:00", "lunch": ("13:00", "14:00")}}
 DELAYED = {"nikkei": "약 15분 지연", "twii": "약 20분 지연", "hsi": "약 15분 지연"}
 SESSION_MARKETS = {"kospi", "kosdaq", "nikkei", "twii", "hsi"}  # 정규장만 있는 지수 → 휴장 구간에서 선을 끊음
 DAY_START, DAY_END = (9, 0), (17, 10)
@@ -89,7 +94,7 @@ def intraday(label: str) -> dict[str, pd.Series]:
                 pass
     yahoo = {k: t for k, t in YAHOO.items() if k not in out}
     try:
-        df = download_closes(list(yahoo.values()), period="5d", interval="5m" if label == "1일" else "15m",
+        df = download_closes(list(yahoo.values()), period="5d", interval="1m" if label == "1일" else "15m",
                              auto_adjust=False)
         for key, t in yahoo.items():
             if t in df and df[t].notna().any():
@@ -117,3 +122,19 @@ def daily(series: pd.Series, days: int, now: datetime | None = None) -> pd.Serie
     s.index = pd.DatetimeIndex(s.index).normalize()
     s = s[~s.index.duplicated(keep="last")]
     return s[s.index >= now.normalize() - pd.Timedelta(days=days)]
+
+
+def pin_close(series: dict, snaps: dict) -> dict:
+    """장이 끝난 지수는 공식 종가를 마감 시각에 마지막 점으로 붙인다.
+    니케이·가권은 막판 동시호가 체결가가 Yahoo 분봉에 없어 선이 마감 5분 전에서 끊기고 끝 값이 카드(공식 종가)와 달랐음.
+    항셍처럼 동시호가 체결까지 분봉에 있으면(마지막 봉 ≥ 마감 시각) 그대로 둔다."""
+    out = dict(series)
+    for key in ("nikkei", "twii", "hsi"):
+        s, snap = out.get(key), snaps.get(key)
+        if s is None or s.dropna().empty or not snap or snap.get("asof_kind") != "close":
+            continue
+        t = pd.Timestamp(snap["asof"])
+        last = s.dropna().index[-1]
+        if t.normalize() == last.normalize() and last < t:
+            out[key] = pd.concat([s, pd.Series([float(snap["last"])], index=[t])])
+    return out

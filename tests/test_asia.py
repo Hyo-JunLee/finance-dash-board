@@ -42,3 +42,18 @@ def test_asia_items_not_in_alert_list():
     # 이례적 변동 알림·일별 수집은 SUMMARY_ITEMS만 돎 → 아시아 탭 전용 항목은 섞이지 않음
     assert not set(market.ASIA_ITEMS) & set(market.SUMMARY_ITEMS)
     assert all(k in market.ALL_ITEMS for k in asia.ORDER)
+
+
+def test_pin_close_adds_official_close():
+    import pandas as pd
+    from data.asia import pin_close
+    idx = pd.to_datetime(["2026-12-10 15:20", "2026-12-10 15:25"])
+    s = pd.Series([59800.0, 59830.19], index=idx)
+    snap = {"last": 59814.04, "asof": pd.Timestamp("2026-12-10 15:30"), "asof_kind": "close"}
+    out = pin_close({"nikkei": s}, {"nikkei": snap})["nikkei"]
+    assert out.index[-1] == pd.Timestamp("2026-12-10 15:30") and out.iloc[-1] == 59814.04
+    # 장중(live)이거나 이미 마감 시각 이후 봉이 있으면 그대로
+    assert len(pin_close({"nikkei": s}, {"nikkei": {**snap, "asof_kind": "live"}})["nikkei"]) == 2
+    hsi = pd.Series([1.0], index=pd.to_datetime(["2026-12-10 17:08"]))
+    snap_h = {"last": 2.0, "asof": pd.Timestamp("2026-12-10 17:00"), "asof_kind": "close"}
+    assert len(pin_close({"hsi": hsi}, {"hsi": snap_h})["hsi"]) == 1
