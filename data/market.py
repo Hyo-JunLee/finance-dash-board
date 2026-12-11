@@ -213,6 +213,18 @@ def _with_kis_night(s: pd.Series) -> tuple[pd.Series, float | None]:
     return pd.concat([base, pd.Series([q["price"]], index=[ts])]), q["base"]
 
 
+def _before_close(symbol: str, ts: pd.Timestamp, now: pd.Timestamp | None = None) -> bool:
+    """마지막 체결(ts, tz 포함)이 오늘 장이고 공식 마감 시각 전인가. 니케이 점심 휴장(11:30~12:30) 중에는
+    1분봉이 30분 넘게 끊겨 일봉으로 돌아가고, 일봉은 '오늘 15:30 종가'로 표시돼 카드가 장 마감처럼 보였음."""
+    key = next((k for k, v in ALL_ITEMS.items() if v[2] == symbol and k in CLOSE_TIMES), None)
+    if key is None:
+        return False
+    hhmm, tz = CLOSE_TIMES[key]
+    now = (now if now is not None else pd.Timestamp.now(tz="UTC")).tz_convert(tz)
+    local = ts.tz_convert(tz)
+    return local.date() == now.date() and now < pd.Timestamp(f"{now.date()} {hhmm}").tz_localize(tz)
+
+
 def _with_live(s: pd.Series, symbol: str) -> pd.Series:
     """장중이면 마지막 값을 1분봉 최신값으로 바꾸고 인덱스에 시각(KST)을 넣는다. CME 선물은 CNBC 우선."""
     yahoo_syms = tuple(v[2] for v in ALL_ITEMS.values() if v[1] == "yahoo")
@@ -228,8 +240,8 @@ def _with_live(s: pd.Series, symbol: str) -> pd.Series:
     if not live:
         return s
     stale = pd.Timestamp.now(tz="UTC") - live[1] > LIVE_MAX_AGE
-    if stale and symbol not in SESSIONLESS:  # 정규장 종목은 장 마감 후 일봉 종가 그대로
-        return s
+    if stale and symbol not in SESSIONLESS and not _before_close(symbol, live[1]):
+        return s  # 정규장 종목은 장 마감 후 일봉 종가 그대로 (점심 휴장처럼 마감 전이면 마지막 체결 유지)
     value, ts = live
     label = ts.tz_convert("Asia/Seoul").tz_localize(None)
     # 일봉 마지막이 오늘 장중 봉이면 교체, 아직 없으면 추가

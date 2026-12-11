@@ -57,3 +57,22 @@ def test_pin_close_adds_official_close():
     hsi = pd.Series([1.0], index=pd.to_datetime(["2026-12-10 17:08"]))
     snap_h = {"last": 2.0, "asof": pd.Timestamp("2026-12-10 17:00"), "asof_kind": "close"}
     assert len(pin_close({"hsi": hsi}, {"hsi": snap_h})["hsi"]) == 1
+
+
+def test_pin_close_skips_before_close_time():
+    """점심 휴장 등 마감 전에는 '오늘 15:30 종가' 스냅샷이 있어도 마감 시각 점을 붙이지 않는다."""
+    s = pd.Series([100.0, 101.0], index=pd.to_datetime(["2026-12-11 11:25", "2026-12-11 11:30"]))
+    snap = {"asof": pd.Timestamp("2026-12-11 15:30"), "asof_kind": "close", "last": 101.0}
+    out = asia.pin_close({"nikkei": s}, {"nikkei": snap}, now="2026-12-11 12:30")
+    assert out["nikkei"].index[-1] == pd.Timestamp("2026-12-11 11:30")
+    out = asia.pin_close({"nikkei": s}, {"nikkei": snap}, now="2026-12-11 15:40")
+    assert out["nikkei"].index[-1] == pd.Timestamp("2026-12-11 15:30")
+
+
+def test_before_close_lunch_break():
+    """니케이 점심 휴장 중(마지막 체결 11:30, 지금 12:30 JST)은 마감 전, 15:40이면 마감 후."""
+    ts = pd.Timestamp("2026-12-11 11:30", tz="Asia/Tokyo")
+    assert market._before_close("^N225", ts, now=pd.Timestamp("2026-12-11 12:30", tz="Asia/Tokyo"))
+    assert not market._before_close("^N225", ts, now=pd.Timestamp("2026-12-11 15:40", tz="Asia/Tokyo"))
+    assert not market._before_close("^N225", ts, now=pd.Timestamp("2026-12-12 10:00", tz="Asia/Tokyo"))
+    assert not market._before_close("KRW=X", ts)

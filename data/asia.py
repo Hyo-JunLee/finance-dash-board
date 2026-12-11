@@ -124,10 +124,13 @@ def daily(series: pd.Series, days: int, now: datetime | None = None) -> pd.Serie
     return s[s.index >= now.normalize() - pd.Timedelta(days=days)]
 
 
-def pin_close(series: dict, snaps: dict) -> dict:
+def pin_close(series: dict, snaps: dict, now=None) -> dict:
     """장이 끝난 지수는 공식 종가를 마감 시각에 마지막 점으로 붙인다.
     니케이·가권은 막판 동시호가 체결가가 Yahoo 분봉에 없어 선이 마감 5분 전에서 끊기고 끝 값이 카드(공식 종가)와 달랐음.
-    항셍처럼 동시호가 체결까지 분봉에 있으면(마지막 봉 ≥ 마감 시각) 그대로 둔다."""
+    항셍처럼 동시호가 체결까지 분봉에 있으면(마지막 봉 ≥ 마감 시각) 그대로 둔다.
+    마감 시각이 아직 안 지났으면 붙이지 않는다: 일봉 기반 스냅샷은 장중에도 '오늘 15:30 종가'로 표시돼,
+    점심 휴장 중 11:30 가격이 15:30까지 직선으로 이어졌음."""
+    now = pd.Timestamp(now) if now is not None else pd.Timestamp.now()
     out = dict(series)
     for key in ("nikkei", "twii", "hsi"):
         s, snap = out.get(key), snaps.get(key)
@@ -135,6 +138,6 @@ def pin_close(series: dict, snaps: dict) -> dict:
             continue
         t = pd.Timestamp(snap["asof"])
         last = s.dropna().index[-1]
-        if t.normalize() == last.normalize() and last < t:
+        if t.normalize() == last.normalize() and last < t <= now:
             out[key] = pd.concat([s, pd.Series([float(snap["last"])], index=[t])])
     return out
