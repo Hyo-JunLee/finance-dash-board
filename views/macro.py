@@ -8,7 +8,7 @@ from data import macro as m
 import config
 from data.econ_calendar import get_macro_releases, refresh_bucket
 from data.surprise import get_surprises
-from ui import (RELEASE_CSS, how_to_read, bar_chart, curve_chart, fedwatch_html, kpi, line_chart, regime_chart, release_board,
+from ui import (DOWN_COLOR, RELEASE_CSS, UP_COLOR, how_to_read, bar_chart, curve_chart, fedwatch_html, kpi, line_chart, regime_chart, release_board,
                 render_release_insights, show_chart)
 
 PERIODS = {"1년": 1, "3년": 3, "5년": 5, "10년": 10}
@@ -197,9 +197,31 @@ def _fed_comms(today) -> None:
                 "**출처**: 연준 이사회 연설·증언 RSS (이사 = 모두 FOMC 상시 투표권자) + 지역 연은 6곳 총재 연설 원고 "
                 "(뉴욕·리치먼드·댈러스·샌프란시스코·클리블랜드·보스턴)",
                 "AI가 원문을 읽고 판정 · 근거 인용문이 원문에 그대로 있는지 코드로 확인 (확인 안 되면 점수 보류)",
-                "10분마다 새 연설 점검 · 원고 없는 패널·인터뷰는 잡히지 않음")
+                "10분마다 새 연설 점검 · 원고 없는 패널·인터뷰는 아래 '뉴스로 본 발언'에서")
         else:
             st.caption("아직 분석된 연설이 없습니다 (alerts.py가 10분마다 새 연설을 분석).")
+        st.markdown("**📰 뉴스로 본 발언** · 원고 없는 질의응답·인터뷰·패널 포함, 최근 3일")
+        try:
+            groups = _fed_remarks()
+        except Exception:
+            groups = None
+        if groups:
+            from ui import remarks_html
+            st.html(remarks_html(groups))
+            how_to_read(
+                "**출처**: 구글 뉴스 검색 (연준 이사·지역 연은 총재 이름 + Fed) · 기사 제목·매체·시각만 보여 줌",
+                "AI 성향 판정 없음: 제목은 기자의 요약이라 원문 근거를 확인할 수 없음 · 금리·물가 등 정책 단어가 든 제목만",
+                "날짜는 미국 현지 기준 · 애틀랜타 연은 총재는 아직 대상 아님 · 30분마다 갱신")
+        elif groups is None:
+            st.caption("뉴스를 불러오지 못했습니다.")
+        else:
+            st.caption("최근 3일 동안 통화정책 관련 발언 기사가 없습니다.")
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def _fed_remarks() -> list[dict]:
+    from data import fed_remarks
+    return fed_remarks.recent()
 
 
 CITI_PERIODS = {"6개월": 6, "1년": 12, "2년": 24}
@@ -720,7 +742,7 @@ def _body() -> None:
                 styles = pd.DataFrame("", index=df.index, columns=df.columns)
                 for i, v in sup["_diff"].items():
                     if v:
-                        color = "#e66767" if v > 0 else "#3987e5"
+                        color = UP_COLOR if v > 0 else DOWN_COLOR
                         styles.at[i, "서프라이즈"] = f"color: {color}; font-weight: 600"
                 return styles
 

@@ -280,7 +280,7 @@ def _week_calendar(impacts: list[str]) -> None:
             for i in df.index:
                 a, f = parse_value(df.at[i, "실제"]), parse_value(df.at[i, "예상"])
                 if a is not None:
-                    color = "#e66767" if f is not None and a > f else "#3987e5" if f is not None and a < f else "inherit"
+                    color = UP_COLOR if f is not None and a > f else DOWN_COLOR if f is not None and a < f else "inherit"
                     styles.at[i, "실제"] = f"color: {color}; font-weight: 600"
             return styles
 

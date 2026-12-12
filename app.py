@@ -2,6 +2,7 @@
 import streamlit as st
 
 import config
+from ui import COLOR_VARS_CSS
 
 st.set_page_config(page_title="Macro Desk", page_icon="📈", layout="wide")
 # 카드 숫자가 좁은 화면에서 '5,064…'처럼 잘리지 않게 화면 폭에 맞춰 줄어들게
@@ -26,6 +27,7 @@ if config.PUBLIC_MODE:  # 공개 배포: 개인 포트폴리오·맥 전용 상�
     pages = [p for p in pages if p.title not in ("내 포트폴리오", "데이터 상태")]
 
 # 메뉴는 상단 가로 바로 (사이드바를 없애 본문 폭 확보). 새로고침 버튼은 상단 바 오른쪽에 고정
+st.html(COLOR_VARS_CSS)  # 상승·하락 색 CSS 변수 (ui.py 상수 하나에서 관리)
 page = st.navigation(pages, position="top")
 if not config.PUBLIC_MODE:  # 공유용 화면에선 숨김 (여럿이 누르면 전체 캐시가 비워져 외부 요청이 몰림)
     st.html("<style>.st-key-refresh { position: fixed; top: .55rem; right: 3.6rem; z-index: 999991; width: auto; }"

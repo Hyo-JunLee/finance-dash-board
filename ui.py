@@ -83,7 +83,13 @@ def render_news(df: pd.DataFrame, query: str = "", show_summary: bool = True, ot
 # ── 차트 ─────────────────────────────────────────────
 # 다크 테마 기준 범주형 팔레트(고정 순서). 차트당 최대 3개 시리즈
 SERIES_COLORS = ["#3987e5", "#d95926", "#199e70"]
-POS_COLOR, NEG_COLOR = "#3987e5", "#e66767"
+# 상승·하락(양수·음수) 색은 국내 관례(상승 빨강, 하락 파랑)로 통일. 화면 CSS는 app.py가 :root 변수(--up 등)로 넣는다
+UP_COLOR, DOWN_COLOR = "#e66767", "#3987e5"
+UP_SOFT, DOWN_SOFT = "#ef8b8b", "#8fbaf0"                          # 옅은 배경 위 글자색
+UP_BG, DOWN_BG = "rgba(230,103,103,.16)", "rgba(57,135,229,.18)"     # 알약·배지 배경
+UP_AREA, DOWN_AREA = "rgba(230,103,103,0.15)", "rgba(57,135,229,0.15)"  # 차트 영역 채움
+COLOR_VARS_CSS = (f"<style>:root {{ --up:{UP_COLOR}; --down:{DOWN_COLOR}; --up-soft:{UP_SOFT}; --down-soft:{DOWN_SOFT}; "
+                  f"--up-bg:{UP_BG}; --down-bg:{DOWN_BG}; }}</style>")
 _GRID = "rgba(255,255,255,0.08)"
 _MUTED = "rgba(255,255,255,0.55)"
 
@@ -128,12 +134,12 @@ def line_chart(series: dict, title: str | None = None, unit: str = "", height: i
 
 
 def bar_chart(s, title: str | None = None, unit: str = "", height: int = 280, decimals: int = 0):
-    """증감 막대: 양수 파랑, 음수 빨강."""
+    """증감 막대: 양수 빨강, 음수 파랑 (주가와 같은 국내 관례)."""
     import plotly.graph_objects as go
 
     fig = go.Figure(go.Bar(
         x=s.index, y=s.values,
-        marker=dict(color=[POS_COLOR if v >= 0 else NEG_COLOR for v in s.values], line=dict(width=0)),
+        marker=dict(color=[UP_COLOR if v >= 0 else DOWN_COLOR for v in s.values], line=dict(width=0)),
         hovertemplate=f"%{{y:,.{decimals}f}}{unit}<extra></extra>",
     ))
     fig.update_layout(bargap=0.25)
@@ -200,8 +206,7 @@ def _kpi_metric(label, s, unit, decimals, delta_unit, delta_scale, delta_decimal
     )
 
 
-# 가격 수익률은 국내 관례(상승 빨강, 하락 파랑). 발산형: 파랑 ↔ 중립 회색 ↔ 빨강
-UP_COLOR, DOWN_COLOR = "#e66767", "#3987e5"
+# 발산형(히트맵): 파랑 ↔ 중립 회색 ↔ 빨강
 DIVERGING_SCALE = [[0, "#256abf"], [0.5, "#383835"], [1, "#d03b3b"]]
 
 
@@ -421,8 +426,8 @@ _SUMMARY_CSS = """
            border:1px solid rgba(255,255,255,.12); background:rgba(255,255,255,.03); }
 .sm-top { display:flex; gap:.5rem; align-items:center; }
 .sm-view { font-size:.72rem; font-weight:600; padding:.08rem .45rem; border-radius:.3rem; white-space:nowrap; }
-.sm-up { background:rgba(230,103,103,.16); color:#ef8b8b; }
-.sm-down { background:rgba(57,135,229,.18); color:#8fbaf0; }
+.sm-up { background:var(--up-bg); color:var(--up-soft); }
+.sm-down { background:var(--down-bg); color:var(--down-soft); }
 .sm-mixed { background:rgba(255,255,255,.08); color:rgba(255,255,255,.7); }
 .sm-title { font-weight:700; font-size:.95rem; line-height:1.35; }
 .sm-body { font-size:.86rem; line-height:1.6; opacity:.9; }
@@ -593,7 +598,7 @@ def session_chart(s, up: bool, start, end, base: float | None = None, height: in
     import plotly.graph_objects as go
 
     color = UP_COLOR if up else DOWN_COLOR
-    fill = "rgba(230,103,103,0.15)" if up else "rgba(57,135,229,0.15)"
+    fill = UP_AREA if up else DOWN_AREA
     vals = list(s.values) + ([base] if base is not None else [])
     lo, hi = float(min(vals)), float(max(vals))
     pad = (hi - lo) * 0.1 or abs(hi) * 0.01 or 1
@@ -634,7 +639,7 @@ def mini_chart(s, up: bool, days: int, height: int = 96, unit: str = ""):
     import plotly.graph_objects as go
 
     color = UP_COLOR if up else DOWN_COLOR
-    fill = "rgba(230,103,103,0.15)" if up else "rgba(57,135,229,0.15)"
+    fill = UP_AREA if up else DOWN_AREA
     intraday = days <= 7
     # 장중(1일·1주): 밤·주말처럼 거래 없는 시간이 긴 직선으로 이어지지 않게 순번 축에 그리고 눈금만 시각/날짜로
     x = list(range(len(s))) if intraday else s.index
@@ -803,7 +808,7 @@ RELEASE_CSS = """<style>
 .rb-head { font-size:.72rem; opacity:.55; padding:0 .8rem .35rem; }
 .rb-row { padding:.6rem .8rem; margin-bottom:.4rem; border-radius:.55rem; background:rgba(255,255,255,.035);
           border:1px solid rgba(255,255,255,.07); border-left:3px solid rgba(255,255,255,.18); }
-.rb-row.up { border-left-color:#e66767; } .rb-row.down { border-left-color:#3987e5; }
+.rb-row.up { border-left-color:var(--up); } .rb-row.down { border-left-color:var(--down); }
 .rb-name { font-weight:700; font-size:.92rem; line-height:1.25; }
 .rb-sub { font-size:.72rem; opacity:.55; margin-top:.1rem; }
 .rb-ms { display:flex; flex-wrap:wrap; gap:.35rem 1.4rem; }
@@ -813,7 +818,7 @@ RELEASE_CSS = """<style>
 .rb-ctx { font-size:.72rem; opacity:.6; font-variant-numeric:tabular-nums; }
 .rb-pill { font-size:.7rem; font-weight:700; padding:.05rem .45rem; border-radius:999px; white-space:nowrap;
            background:rgba(255,255,255,.08); color:rgba(255,255,255,.75); }
-.rb-pill.up { background:rgba(230,103,103,.16); color:#ef8a8a; } .rb-pill.down { background:rgba(57,135,229,.18); color:#7fb1f0; }
+.rb-pill.up { background:var(--up-bg); color:var(--up-soft); } .rb-pill.down { background:var(--down-bg); color:var(--down-soft); }
 .rb-pill.soon { background:rgba(240,163,90,.18); color:#f0a35a; } .rb-pill.new { background:rgba(25,158,112,.2); color:#4fd1a1; }
 .rb-when { font-variant-numeric:tabular-nums; line-height:1.35; }
 .rb-when .rb-sub { margin-top:0; }
@@ -944,7 +949,7 @@ INSIGHT_CSS = """<style>
 .ri-top { font-size:.74rem; opacity:.65; margin-bottom:.15rem; }
 .ri-head { font-weight:700; font-size:1rem; margin-bottom:.45rem; }
 .ri-nums { font-size:.84rem; font-weight:600; line-height:1.55; margin:.1rem 0 .35rem; }
-.ri-nums .up { color:#e66767; } .ri-nums .dn { color:#3987e5; } .ri-nums .src { font-weight:400; opacity:.6; }
+.ri-nums .up { color:var(--up); } .ri-nums .dn { color:var(--down); } .ri-nums .src { font-weight:400; opacity:.6; }
 .ri-row { display:grid; grid-template-columns: 5.6rem 1fr; gap:.6rem; padding:.18rem 0; }
 .ri-lab { font-size:.72rem; font-weight:700; opacity:.8; padding-top:.12rem; }
 .ri-close { margin-top:.3rem; padding-top:.45rem; border-top:1px dashed rgba(255,255,255,.12); }
@@ -1239,7 +1244,7 @@ FEDWATCH_CSS = """<style>
 .fw-bar { display:flex; height:18px; border-radius:4px; overflow:hidden; background:rgba(255,255,255,.05); }
 .fw-bar span { display:flex; align-items:center; justify-content:center; font-size:.7rem; font-weight:700; color:#fff;
                white-space:nowrap; overflow:hidden; }
-.fw-cut { background:#3987e5; } .fw-hold { background:rgba(255,255,255,.22); } .fw-hike { background:#e66767; }
+.fw-cut { background:var(--down); } .fw-hold { background:rgba(255,255,255,.22); } .fw-hike { background:var(--up); }
 .fw-num { font-variant-numeric:tabular-nums; text-align:right; }
 .fw-sub { font-size:.7rem; opacity:.55; }
 @media (max-width: 640px) { .fw-row { grid-template-columns: 6rem 1fr; } .fw-row .fw-num { text-align:left; } }
@@ -1432,6 +1437,36 @@ def presconf_html(d, rec: dict | None, url: str) -> str:
         out.append('<div class="fc-sub">기자회견 요약 없음 (녹취록이 아직 안 올라왔거나 요약 전)</div>')
     out.append(f'<div class="fc-sub">출처: <a href="{e(url)}" target="_blank">연준 기자회견 녹취록 PDF</a>'
                + (f" · {status}" if status else "") + "</div>")
+    return "".join(out)
+
+
+REMARKS_CSS = """<style>
+.fr-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(330px, 1fr)); gap:.6rem; }
+.fr-card { padding:.7rem .9rem; border-radius:.55rem; border:1px solid rgba(255,255,255,.1); background:rgba(255,255,255,.03); }
+.fr-top { display:flex; justify-content:space-between; gap:.5rem; align-items:baseline; margin-bottom:.35rem; }
+.fr-who { font-weight:700; font-size:.92rem; } .fr-role { font-size:.74rem; opacity:.6; margin-left:.3rem; }
+.fr-day { font-size:.74rem; opacity:.6; white-space:nowrap; }
+.fr-h { font-size:.82rem; line-height:1.4; padding:.18rem 0; border-top:1px solid rgba(255,255,255,.05); }
+.fr-h a { color:inherit; text-decoration:none; } .fr-h a:hover { text-decoration:underline; }
+.fr-src { font-size:.7rem; opacity:.55; margin-left:.35rem; white-space:nowrap; }
+.fr-more { font-size:.72rem; opacity:.5; margin-top:.2rem; }
+</style>"""
+
+
+def remarks_html(groups: list[dict], limit: int = 8) -> str:
+    """뉴스로 본 연준 인사 발언 카드 (data/fed_remarks.py). 사람·날짜(미국 기준)별 기사 제목 몇 개."""
+    e = html.escape
+    out = [REMARKS_CSS, '<div class="fr-grid">']
+    for g in groups[:limit]:
+        heads = "".join(
+            f'<div class="fr-h"><a href="{e(h["link"])}" target="_blank">{e(h["title"])}</a>'
+            f'<span class="fr-src">{e(h["source"])} · {h["time"]:%m/%d %H:%M}</span></div>' for h in g["heads"])
+        more = f'<div class="fr-more">관련 기사 {g["count"]}건 중 {len(g["heads"])}건</div>' if g["count"] > len(g["heads"]) else ""
+        out.append(f'<div class="fr-card"><div class="fr-top"><span><span class="fr-who">{e(g["name_ko"])}</span>'
+                   f'<span class="fr-role">{e(g["role"])}</span></span>'
+                   f'<span class="fr-day">미국 {g["day"]:%m/%d}({"월화수목금토일"[g["day"].weekday()]})</span></div>'
+                   f'{heads}{more}</div>')
+    out.append("</div>")
     return "".join(out)
 
 
