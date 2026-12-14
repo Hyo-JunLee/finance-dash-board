@@ -5,7 +5,7 @@ import streamlit as st
 
 from data import asia
 from data.market import ALL_ITEMS, fmt_asof, get_snapshot
-from ui import CONTEXT_CSS, DOWN_COLOR, UP_COLOR, Z_ALERT, context_html, show_chart
+from ui import CONTEXT_CSS, DOWN_COLOR, UP_COLOR, Z_ALERT, context_html, period_change, show_chart
 
 st.title("아시아 세션")
 
@@ -19,11 +19,11 @@ period = h2.segmented_control("차트 기간", list(PERIODS), default="1일", ke
 st.html(CONTEXT_CSS)
 
 
-def _value(snap: dict) -> tuple[str, str]:
-    """카드 현재값·변화 문구 (금리는 % / bp)."""
+def _value(snap: dict, chg: float, pct: float) -> tuple[str, str]:
+    """카드 현재값·변화 문구 (금리는 % / bp). chg·pct = 고른 차트 기간 동안의 변화."""
     if snap["kind"] == "rate":
-        return f"{snap['last']:.3f}%", f"{snap['chg'] * 100:+.1f}bp"
-    return f"{snap['last']:,.2f}", f"{snap['chg']:+,.2f} ({snap['pct']:+.2f}%)"
+        return f"{snap['last']:.3f}%", f"{chg * 100:+.1f}bp"
+    return f"{snap['last']:,.2f}", f"{chg:+,.2f} ({pct:+.2f}%)"
 
 
 def _card(key: str, snap: dict | None) -> None:
@@ -34,9 +34,10 @@ def _card(key: str, snap: dict | None) -> None:
     title = f"{'🟢 ' if live else ''}{snap['label']} · {fmt_asof(snap)}"
     if key in asia.DELAYED:
         title += f" · {asia.DELAYED[key]}"
-    v, d = _value(snap)
+    c, p, tag = period_change(snap, PERIODS[period])  # 배지는 고른 차트 기간 기준 (1일 = 전일 대비)
+    v, d = _value(snap, c, p)
     with st.container(border=True, key=f"asia_{key}"):
-        st.metric(title, v, d, delta_color="red" if snap["chg"] > 0 else "blue" if snap["chg"] < 0 else "gray")
+        st.metric(title, v, d + tag, delta_color="red" if c > 0 else "blue" if c < 0 else "gray")
         st.html(context_html(snap))
     if snap["z"] == snap["z"] and abs(snap["z"]) >= Z_ALERT:
         st.html(f"<style>.st-key-asia_{key} {{ border-color:#f0a35a !important; }}</style>")

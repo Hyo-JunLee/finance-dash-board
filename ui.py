@@ -101,6 +101,16 @@ MOBILE_CSS = """<style>@media (max-width: 640px) {
     min-width: calc(50% - .3rem) !important; }
   [class*="st-key-card_"] [data-testid="stElementContainer"]:has([data-testid="stPlotlyChart"]),
   [class*="st-key-ov_period_"] { display: none !important; }  /* 차트를 감싼 칸째 숨겨야 빈 높이가 안 남음 */
+  /* 차트와 숫자 카드가 섞인 줄(st.container(key="m2_…")로 감쌈): 차트 칸은 한 줄 통째, 숫자 칸은 2개씩 */
+  [class*="st-key-m2_"] [data-testid="stHorizontalBlock"] { flex-flow: row wrap !important; gap: .6rem !important; }
+  [class*="st-key-m2_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:not(:has([data-testid="stPlotlyChart"])) {
+    flex: 1 1 calc(50% - .3rem) !important; width: calc(50% - .3rem) !important; min-width: calc(50% - .3rem) !important; }
+  [class*="st-key-m2_"] [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:has([data-testid="stPlotlyChart"]) {
+    flex: 1 1 100% !important; width: 100% !important; min-width: 100% !important; }
+  /* 한 칸 안에 위아래로 쌓인 숫자 카드(st.container(key="m2v_…")): 2개씩 가로로 */
+  [class*="st-key-m2v_"] { flex-flow: row wrap !important; gap: .6rem !important; }
+  [class*="st-key-m2v_"] > [data-testid="stElementContainer"] { flex: 1 1 calc(50% - .3rem) !important;
+    width: calc(50% - .3rem) !important; min-width: calc(50% - .3rem) !important; }
 }</style>"""  # 방향이 없는 값(비중 등) — 파랑은 하락으로 읽히므로 쓰지 않음
 COLOR_VARS_CSS = (f"<style>:root {{ --up:{UP_COLOR}; --down:{DOWN_COLOR}; --up-soft:{UP_SOFT}; --down-soft:{DOWN_SOFT}; "
                   f"--up-bg:{UP_BG}; --down-bg:{DOWN_BG}; }}</style>")
@@ -759,6 +769,23 @@ def context_html(snap: dict) -> str:
     )
 
 
+PERIOD_LABELS = {1: "1일", 7: "1주", 30: "1개월", 90: "3개월", 180: "6개월", 365: "1년"}
+
+
+def period_change(snap: dict, days: int) -> tuple[float, float, str]:
+    """카드 배지용 (변화량, 변화율 %, 꼬리표): 고른 차트 기간 기준. 1일이면 전일 대비 그대로, 꼬리표 없음.
+    N일 전 종가와 비교 (카드 아래 1주·1개월 숫자와 같은 방식). 이력이 모자라면 전일 대비로."""
+    chg, pct = snap["chg"], snap.get("pct", float("nan"))
+    if days <= 1:
+        return chg, pct, ""
+    s = snap["series"].dropna()
+    base = s[s.index <= s.index[-1] - pd.Timedelta(days=days)]
+    if base.empty:
+        return chg, pct, ""
+    b, last = float(base.iloc[-1]), float(snap["last"])
+    return last - b, (last / b - 1) * 100 if b else float("nan"), f" · {PERIOD_LABELS.get(days, f'{days}일')}"
+
+
 def index_card(card_key: str, title: str, snap: dict, days: int, spark: pd.Series | None = None,
                session: tuple | None = None, marks: list | None = None) -> None:
     """지수 카드 (국내·미국 증시 공용): 현재값·전일 대비, 1년 범위 막대, 1주·1개월·YTD·1년 변화, 미니 차트.
@@ -770,13 +797,15 @@ def index_card(card_key: str, title: str, snap: dict, days: int, spark: pd.Serie
     periods = dict(snap["periods"])
     if len(base):
         periods["1년"] = (float(s.iloc[-1]) / float(base.iloc[-1]) - 1) * 100
-    chg = snap["chg"]
+    chg = snap["chg"]  # 1일 차트 기준선용 (전일 대비)
+    c, p, tag = period_change(snap, days)  # 배지는 고른 차트 기간 기준
     with st.container(border=True, key=card_key):
         rate = snap.get("kind") == "rate"  # 금리 카드: 값은 %, 변화는 bp
         st.metric(title, f"{snap['last']:.2f}%" if rate else f"{snap['last']:,.2f}",
-                  f"{chg * 100:+.1f}bp" if rate else f"{chg:+,.2f} ({snap['pct']:+.2f}%)",
-                  delta_color="red" if chg > 0 else "blue" if chg < 0 else "gray",
-                  help="1년 범위 막대: 최근 1년 최저\\~최고 중 현재 위치 · 기간 변화는 % · 미니 차트 색은 선택한 기간 동안의 방향")
+                  (f"{c * 100:+.1f}bp" if rate else f"{c:+,.2f} ({p:+.2f}%)") + tag,
+                  delta_color="red" if c > 0 else "blue" if c < 0 else "gray",
+                  help="변화 배지 = 고른 차트 기간 동안의 변화 (1일 = 전일 대비) · 1년 범위 막대: 최근 1년 최저\\~최고 중 현재 위치 · "
+                       "기간 변화는 % · 미니 차트 색은 선택한 기간 동안의 방향 · ⚡·주황 테두리는 하루 변화 기준")
         st.html(context_html({**snap, "periods": periods}))
         intraday = spark is not None
         if not intraday:
@@ -1038,12 +1067,14 @@ def rate_card(card_key: str, title: str, snap: dict, days: int = 90, spark: pd.S
     spark: 차트 기간 1일·1주의 장중 시계열 (없으면 일봉 최근 days일), session: 1일의 (시작, 끝) → 가로축 고정,
     base: 1일 차트의 기준선 (기본 = 전일 종가)."""
     s, chg = snap["series"], snap["chg"]
-    bp = round(chg * 100, 1) + 0.0
+    c, _, tag = period_change(snap, days)  # 배지는 고른 차트 기간 기준 (1일 = 전일 대비)
+    bp = round(c * 100, 1) + 0.0
     value = f"{snap['last']:+.2f}%p" if snap["kind"] == "spread" else f"{snap['last']:.2f}%"
     with st.container(border=True, key=card_key):
-        st.metric(title, value, f"{bp:+.1f}bp" if bp else "0.0bp",
+        st.metric(title, value, (f"{bp:+.1f}bp" if bp else "0.0bp") + tag,
                   delta_color="red" if bp > 0 else "blue" if bp < 0 else "gray", delta_arrow="auto" if bp else "off",
-                  help="1년 범위 막대: 최근 1년 최저~최고 중 현재 위치 · 기간 변화는 bp · 미니 차트는 선택한 차트 기간")
+                  help="변화 배지 = 고른 차트 기간 동안의 변화 (1일 = 전일 대비) · 1년 범위 막대: 최근 1년 최저~최고 중 현재 위치 · "
+                       "기간 변화는 bp · 미니 차트는 선택한 차트 기간")
         st.html(context_html(snap))
         intraday = spark is not None
         if not intraday:

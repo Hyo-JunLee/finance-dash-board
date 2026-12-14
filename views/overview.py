@@ -12,7 +12,7 @@ from data.intraday import session_bounds, us_open_mark
 from data.market import ALL_ITEMS, fmt_asof, get_snapshot
 from data.news import get_news, load_news_summary
 from data.telegram import load_summary, recent_posts
-from ui import (CONTEXT_CSS, how_to_read, DOWN_COLOR, UP_COLOR, Z_ALERT, context_html, mini_chart, session_chart, render_brief_cards, render_issues,
+from ui import (CONTEXT_CSS, how_to_read, period_change, DOWN_COLOR, UP_COLOR, Z_ALERT, context_html, mini_chart, session_chart, render_brief_cards, render_issues,
                 release_board, render_hl_section, render_news, render_post_list, render_release_insights, render_summary, render_views, show_chart)
 
 PERIODS = {"1일": 1, "1주": 7, "1개월": 30, "3개월": 90, "6개월": 180, "1년": 365}  # 1일·1주는 장중 분봉
@@ -211,6 +211,9 @@ def _cards() -> None:
         for col, key in zip(st.columns(len(keys)), keys):  # 3장짜리 줄도 빈칸 없이 꽉 채움
             snap = snaps[key]
             with col, st.container(border=True, key=f"card_{key}"):
+                if snap is not None:  # 배지는 고른 차트 기간 기준 (1일 = 전일 대비), ⚡ 배수는 하루 기준 그대로
+                    c, p, tag = period_change(snap, PERIODS[period])
+                    shown = {**snap, "chg": c, "pct": p}
                 if snap is None:
                     st.metric(ALL_ITEMS[key][0], "N/A", help="데이터 수집 실패")
                     continue
@@ -218,10 +221,11 @@ def _cards() -> None:
                     # 기준 시각은 제목 줄에 (변화량 줄에 두면 좁은 화면에서 '11/…'처럼 잘림)
                     f"{'🟢 ' if snap.get('asof_kind') == 'live' else ''}{snap['label']} · {fmt_asof(snap)}",
                     _fmt_value(snap, key),
-                    _fmt_delta(snap),
-                    delta_color="gray" if _is_flat(snap) else _color(snap["chg"]),
-                    delta_arrow="off" if _is_flat(snap) else "auto",
-                    help="🟢 = 장중(최근 30분 안 체결) · 1년 범위 막대: 최근 1년 최저\\~최고 중 현재 위치 · 기간 변화는 금리면 bp, 나머지는 % · "
+                    _fmt_delta(shown) + tag,
+                    delta_color="gray" if _is_flat(shown) else _color(shown["chg"]),
+                    delta_arrow="off" if _is_flat(shown) else "auto",
+                    help="🟢 = 장중(최근 30분 안 체결) · 변화 배지 = 고른 차트 기간 동안의 변화 (1일 = 전일 대비) · "
+                         "1년 범위 막대: 최근 1년 최저\\~최고 중 현재 위치 · 기간 변화는 금리면 bp, 나머지는 % · "
                          "미니 차트 색은 선택한 차트 기간 동안의 방향",
                 )
                 st.html(context_html(snap))

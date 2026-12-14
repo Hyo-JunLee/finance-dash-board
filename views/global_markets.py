@@ -263,7 +263,7 @@ def _derivatives_us() -> None:
         last = vol.ffill().iloc[-1]
         ago = lambda days: vol[vol.index <= vol.index[-1] - pd.Timedelta(days=days)].ffill().iloc[-1]
         term = lambda row: pd.Series([row[t] for t in dv.VIX_TERM], index=list(dv.VIX_TERM.values()))
-        c0, c1, c2, c3 = st.columns([2.2, 1, 1, 1], gap="medium")
+        c0, c1, c2, c3 = st.container(key="m2_vol").columns([2.2, 1, 1, 1], gap="medium")  # 휴대폰: 숫자 카드 2개씩 (ui.MOBILE_CSS)
         with c0:
             show_chart(term_structure_chart({"오늘": term(last), "1주 전": term(ago(7)), "1개월 전": term(ago(30))}))
         ratio, ratio_w = last["^VIX"] / last["^VIX3M"], ago(7)["^VIX"] / ago(7)["^VIX3M"]
@@ -284,11 +284,12 @@ def _derivatives_us() -> None:
         l, r = st.columns([2.2, 3], gap="medium")
         with l:
             last_pos, prev_pos = pos.iloc[-1], pos.iloc[-2]
+            pos_box = st.container(key="m2v_cftc")  # 휴대폰: 두 카드를 가로로 (ui.MOBILE_CSS)
             for name, desc in (("자산운용사", "연기금·뮤추얼펀드 등 실수요 장기 투자자. 보통 순매수(롱)"),
                                ("레버리지 펀드", "헤지펀드·CTA 등 단기 투기·차익거래. 보통 순매도(숏), 급변하면 포지션 정리 신호")):
-                st.metric(f"S&P 500 선물 · {name} 순포지션", f"{last_pos[name] / 1e4:+,.1f}만 계약",
+                pos_box.metric(f"{name} 순포지션",  # 'S&P 500 선물'은 옆 차트 제목·도움말에 (휴대폰 두 칸에서 제목이 잘려 구분이 안 됨) f"{last_pos[name] / 1e4:+,.1f}만 계약",
                           f"주간 {(last_pos[name] - prev_pos[name]) / 1e4:+,.1f}만", delta_color="off", delta_arrow="off",
-                          border=True, help=desc + " · CFTC TFF, E-mini·Micro 등 통합")
+                          border=True, help="S&P 500 선물 · " + desc + " · CFTC TFF, E-mini·Micro 등 통합")
             st.caption(f"{pos.index[-1]:%m/%d}(화) 기준 · {pos.index[-1] + pd.Timedelta(days=3):%m/%d}(금) 발표 · 주간")
         with r:
             show_chart(line_chart({c: pos[c] / 1e4 for c in pos.columns}, "S&P 500 선물 순포지션 (만 계약, 3년)",
