@@ -89,7 +89,19 @@ UP_COLOR, DOWN_COLOR = "#e66767", "#3987e5"
 UP_SOFT, DOWN_SOFT = "#ef8b8b", "#8fbaf0"                          # 옅은 배경 위 글자색
 UP_BG, DOWN_BG = "rgba(230,103,103,.16)", "rgba(57,135,229,.18)"     # 알약·배지 배경
 UP_AREA, DOWN_AREA = "rgba(230,103,103,0.15)", "rgba(57,135,229,0.15)"  # 차트 영역 채움
-NEUTRAL_COLOR = "#8a8f98"  # 방향이 없는 값(비중 등) — 파랑은 하락으로 읽히므로 쓰지 않음
+NEUTRAL_COLOR = "#8a8f98"
+# 휴대폰(폭 640px 이하): Streamlit은 가로 칸을 전부 한 줄에 하나씩 세워 페이지가 매우 길어진다 (2026-12-14 점검: 데일리 브리핑 폰 23화면)
+# - 차트 없이 숫자 카드(st.metric)만 있는 줄 → 한 줄에 2개
+# - 데일리 브리핑 지수 카드(st-key-card_*) → 미니 차트·차트 기간 선택을 숨겨 아시아 세션 카드처럼 간결하게
+MOBILE_CSS = """<style>@media (max-width: 640px) {
+  [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [data-testid="stMetric"]):not(:has([data-testid="stPlotlyChart"])) {
+    flex-flow: row wrap !important; gap: .6rem !important; }
+  [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] [data-testid="stMetric"]):not(:has([data-testid="stPlotlyChart"]))
+    > [data-testid="stColumn"] { flex: 1 1 calc(50% - .3rem) !important; width: calc(50% - .3rem) !important;
+    min-width: calc(50% - .3rem) !important; }
+  [class*="st-key-card_"] [data-testid="stElementContainer"]:has([data-testid="stPlotlyChart"]),
+  [class*="st-key-ov_period_"] { display: none !important; }  /* 차트를 감싼 칸째 숨겨야 빈 높이가 안 남음 */
+}</style>"""  # 방향이 없는 값(비중 등) — 파랑은 하락으로 읽히므로 쓰지 않음
 COLOR_VARS_CSS = (f"<style>:root {{ --up:{UP_COLOR}; --down:{DOWN_COLOR}; --up-soft:{UP_SOFT}; --down-soft:{DOWN_SOFT}; "
                   f"--up-bg:{UP_BG}; --down-bg:{DOWN_BG}; }}</style>")
 _GRID = "rgba(255,255,255,0.08)"
