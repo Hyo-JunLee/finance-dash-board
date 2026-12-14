@@ -167,8 +167,9 @@ def _ticker_moves(tickers: list[str]) -> dict[str, str]:
         if t in q.index:
             r = q.loc[t]
             txt = f"전일 {_pct_md(r['등락률'])}"
-            if pd.notna(r["시간외 등락률"]) and r["시간외 구분"] in ("프리마켓", "애프터마켓"):
-                txt += f" · {'프리' if r['시간외 구분'] == '프리마켓' else '애프터'} {_pct_md(r['시간외 등락률'])}"
+            if pd.notna(r["시간외 등락률"]) and r["시간외 구분"] in ("프리마켓", "애프터마켓", "야간"):
+                short = {"프리마켓": "프리", "애프터마켓": "애프터", "야간": "야간"}[r["시간외 구분"]]
+                txt += f" · {short} {_pct_md(r['시간외 등락률'])}"
             out[t] = txt
         elif t in closes and closes[t].dropna().size >= 2:
             s = closes[t].dropna()
@@ -358,8 +359,8 @@ def _quote_section() -> None:
         q = q.assign(_r=q["티커"].map(rank)).sort_values(["_r", "시가총액($bn)"], ascending=[True, False],
                                                        na_position="last").drop(columns="_r")
         q = q.assign(종목=q["종목"].where(~q["관심"], "⭐ " + q["종목"])).drop(columns="관심")
-        # 프리마켓·애프터마켓 중엔 시간외 등락률·가격을 종목 바로 옆으로 (휴대폰에서 가로 스크롤 없이 보이게)
-        extended = gm.market_session(pd.Timestamp.now(tz=gm.NY)) in ("프리마켓", "애프터마켓")
+        # 프리마켓·애프터마켓·야간 중엔 시간외 등락률·가격을 종목 바로 옆으로 (휴대폰에서 가로 스크롤 없이 보이게)
+        extended = gm.market_session(pd.Timestamp.now(tz=gm.NY)) in ("프리마켓", "애프터마켓", "야간")
         order = (["종목", "시간외 등락률", "시간외 가격", "등락률", "현재가", "시간외 시각", "시간외 구분", "전일 대비",
                   "티커", "섹터", "시가총액($bn)", "상태", "기준 시각"] if extended else None)
         st.dataframe(
@@ -376,6 +377,8 @@ def _quote_section() -> None:
             "기준 시각은 한국 시간 · 장중은 Yahoo 1분봉 최신값 (최대 15분 지연), 마감은 뉴욕 16:00 종가 · TSMC는 뉴욕 상장 ADR(TSM)",
             "**시간외**: 애프터마켓(뉴욕 16:00\\~20:00, 한국 06:00\\~10:00 · 서머타임 05:00\\~09:00)은 그날 정규장 종가 대비, "
             "프리마켓(뉴욕 04:00\\~09:30)은 전 거래일 정규장 종가 대비 · Yahoo 5분봉 마지막 값",
+            "**야간**(2026-12-06\\~, 뉴욕 일\\~목 21:00\\~04:00, 한국 11:00\\~18:00 · 서머타임 10:00\\~17:00)은 "
+            "직전 정규장 종가 대비 · CNBC 시세 (Yahoo엔 야간 시세 없음) · 거래량이 하루의 1% 안팎이라 특히 얇음",
             "시간외에는 거래가 뜸한 종목이 많아 마지막 체결이 수십 분 전일 수 있고 가격이 튈 수 있음 · 정규장 중에는 비어 있음")
 
 

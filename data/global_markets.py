@@ -222,6 +222,7 @@ def apply_market_status(closes: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFram
 
 NY = "America/New_York"
 PRE, REGULAR, POST, POST_END = "04:00", "09:30", "16:00", "20:00"  # 뉴욕 현지 세션 경계
+NIGHT = "21:00"  # 야간 세션(2026-12-06~, 나스닥·NYSE Arca 등): 일~목 21:00 ~ 다음 날 04:00 (20:00~21:00 정비)
 EXT_LIVE_AGE = pd.Timedelta(minutes=30)  # 마지막 시간외 봉이 이보다 오래되면 '진행 중'으로 보지 않음
 
 
@@ -234,10 +235,13 @@ def _extended_bars(tickers: tuple[str, ...]) -> pd.DataFrame:
 
 
 def market_session(now: pd.Timestamp) -> str:
-    """뉴욕 시계 기준 현재 세션: 프리마켓 / 정규장 / 애프터마켓 / 휴장 (거래소 공휴일은 반영하지 않음)."""
+    """뉴욕 시계 기준 현재 세션: 야간 / 프리마켓 / 정규장 / 애프터마켓 / 휴장 (거래소 공휴일은 반영하지 않음).
+    야간 = 일~목 21:00 ~ 다음 날(월~금) 04:00."""
     now = now.tz_convert(NY)
-    hhmm = f"{now:%H:%M}"
-    if now.weekday() >= 5 or not PRE <= hhmm < POST_END:
+    hhmm, wd = f"{now:%H:%M}", now.weekday()
+    if (hhmm >= NIGHT and wd in (6, 0, 1, 2, 3)) or (hhmm < PRE and wd <= 4):
+        return "야간"
+    if wd >= 5 or not PRE <= hhmm < POST_END:
         return "휴장"
     return "프리마켓" if hhmm < REGULAR else "정규장" if hhmm < POST else "애프터마켓"
 
@@ -263,6 +267,39 @@ def extended_quote(bars: pd.Series, daily: pd.Series, now: pd.Timestamp) -> dict
         return None
     base_close = float(base.iloc[-1])
     return {"session": session, "price": price, "pct": (price / base_close - 1) * 100,
+            "time": ts.tz_convert("Asia/Seoul").tz_localize(None), "live": now - ts <= EXT_LIVE_AGE}
+
+
+def night_start(now: pd.Timestamp) -> pd.Timestamp:
+    """지금 진행 중인 야간 세션의 시작(뉴욕 21:00)."""
+    now = now.tz_convert(NY)
+    day = now.normalize() if f"{now:%H:%M}" >= NIGHT else now.normalize() - pd.Timedelta(days=1)
+    return day + pd.Timedelta(hours=21)
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _cnbc_night(tickers: tuple[str, ...]) -> dict[str, tuple[float, pd.Timestamp]]:
+    """CNBC 시간외 시세(ExtendedMktQuote) → {Yahoo 티커: (가격, 체결 시각 뉴욕)}. Yahoo는 야간 세션 시세가 없어
+    CNBC로 받는다 (CNBC는 야간도 'PRE_MKT'로 표시 → 세션은 시계로 판정). 한 번에 여러 종목 (86개 0.5초 확인)."""
+    from data.rates import _cnbc_raw
+    sym = {t.replace("-", "."): t for t in tickers}  # BRK-B → BRK.B
+    out = {}
+    for q in _cnbc_raw(tuple(sym)):
+        e = q.get("ExtendedMktQuote") or {}
+        try:
+            out[sym[q["symbol"]]] = (float(str(e["last"]).replace(",", "")), pd.Timestamp(e["last_time"]).tz_convert(NY))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def night_quote(q: tuple[float, pd.Timestamp] | None, daily: pd.Series, now: pd.Timestamp) -> dict | None:
+    """야간 체결(CNBC)과 직전 정규장 종가 대비 등락률. 이번 야간 세션(21:00 ET 이후) 체결이 없으면 None."""
+    daily = daily.dropna()
+    if not q or daily.empty or q[1] < night_start(now):
+        return None
+    price, ts = q
+    return {"session": "야간", "price": price, "pct": (price / float(daily.iloc[-1]) - 1) * 100,
             "time": ts.tz_convert("Asia/Seoul").tz_localize(None), "live": now - ts <= EXT_LIVE_AGE}
 
 
@@ -294,15 +331,24 @@ def quote_table(watch: tuple[tuple[str, str, str], ...] = ()) -> pd.DataFrame:
         ext_bars = pd.DataFrame()
     now = pd.Timestamp.now(tz=NY)
     session = market_session(now)
+    night = {}
+    if session == "야간":
+        try:
+            night = _cnbc_night(tickers)
+        except Exception:
+            night = {}
     rows = []
     for t in tickers:
         s = closes[t].dropna() if t in closes else pd.Series(dtype=float)
         if len(s) < 2 or t not in status.index:
             continue
         last, prev = float(s.iloc[-1]), float(s.iloc[-2])
-        ext = extended_quote(ext_bars[t], s, now) if t in ext_bars else None
+        if session == "야간":
+            ext = night_quote(night.get(t), s, now)
+        else:
+            ext = extended_quote(ext_bars[t], s, now) if t in ext_bars else None
         # 상태는 종목별 마지막 체결이 아니라 시계로 판정 (시간외에 거래가 뜸한 종목도 세션은 같음)
-        state = {"프리마켓": "🌅 프리마켓", "애프터마켓": "🌙 애프터마켓"}.get(session, status.loc[t, "상태"])
+        state = {"프리마켓": "🌅 프리마켓", "애프터마켓": "🌙 애프터마켓", "야간": "🌃 야간"}.get(session, status.loc[t, "상태"])
         rows.append({"관심": t in starred, "종목": names.get(t, t), "티커": t, "섹터": sectors[t], "현재가": last,
                      "전일 대비": last - prev, "등락률": (last / prev - 1) * 100,
                      "시간외 가격": ext["price"] if ext else None, "시간외 등락률": ext["pct"] if ext else None,

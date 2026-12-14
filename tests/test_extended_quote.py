@@ -36,8 +36,19 @@ def test_regular_session_bar_returns_none():
 
 @pytest.mark.parametrize("ts, session", [
     ("2026-11-23 08:50", "프리마켓"), ("2026-11-23 10:00", "정규장"), ("2026-11-23 17:00", "애프터마켓"),
-    ("2026-11-23 21:00", "휴장"), ("2026-11-22 08:50", "휴장"),  # 일요일
+    ("2026-11-23 20:30", "휴장"), ("2026-11-22 08:50", "휴장"),  # 20:00~21:00 정비 · 일요일 낮
+    ("2026-11-23 21:00", "야간"), ("2026-11-24 03:59", "야간"), ("2026-11-22 22:00", "야간"),  # 일요일 밤부터
+    ("2026-11-20 22:00", "휴장"), ("2026-11-21 02:00", "휴장"),  # 금요일 밤·토요일 새벽은 없음
 ])
 def test_market_session_by_clock(ts, session):
     from data.global_markets import market_session
     assert market_session(pd.Timestamp(ts, tz=NY)) == session
+
+
+def test_night_quote_only_this_session():
+    from data.global_markets import night_quote
+    daily = pd.Series([100.0], index=[pd.Timestamp("2026-11-20")])
+    now = pd.Timestamp("2026-11-22 23:00", tz=NY)  # 일요일 밤
+    q = night_quote((101.0, pd.Timestamp("2026-11-22 22:58", tz=NY)), daily, now)
+    assert q["session"] == "야간" and abs(q["pct"] - 1.0) < 1e-9 and q["live"]
+    assert night_quote((101.0, pd.Timestamp("2026-11-20 19:59", tz=NY)), daily, now) is None  # 금요일 애프터 값
