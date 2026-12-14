@@ -156,18 +156,47 @@ def get_intraday_last(symbols: tuple[str, ...]) -> dict[str, tuple[float, pd.Tim
 
 
 @st.cache_data(ttl=60, show_spinner=False)
-def get_cnbc_futures_last() -> dict[str, tuple[float, pd.Timestamp]]:
-    """CME 선물 최신 체결가와 시각(UTC), CNBC 시세 (Yahoo 티커 키). Yahoo 선물 시세는 공백·지연이 잦음."""
+def get_cnbc_futures_last() -> dict[str, tuple[float, pd.Timestamp, float | None]]:
+    """CME 선물 최신 체결가·시각(UTC)·같은 월물 전일 종가, CNBC 시세 (Yahoo 티커 키). Yahoo 선물 시세는 공백·지연이 잦음."""
     from data.intraday import CNBC_FUTURES
     from data.rates import _cnbc_raw
     back = {v: k for k, v in CNBC_FUTURES.items()}
     out = {}
     for q in _cnbc_raw(tuple(CNBC_FUTURES.values())):
         try:
-            out[back[q["symbol"]]] = (float(str(q["last"]).replace(",", "")), pd.Timestamp(q["last_time"]).tz_convert("UTC"))
+            last = float(str(q["last"]).replace(",", ""))
+            ts = pd.Timestamp(q["last_time"]).tz_convert("UTC")
         except (KeyError, TypeError, ValueError):
             continue
+        try:
+            prev = float(str(q["previous_day_closing"]).replace(",", ""))
+        except (KeyError, TypeError, ValueError):
+            prev = None
+        out[back[q["symbol"]]] = (last, ts, prev)
     return out
+
+
+ROLL_GAP = 0.002  # Yahoo 일봉과 CNBC 전일 종가가 이보다 벌어지면 월물이 다른 것으로 본다 (같은 월물이면 정산가 차이 수준)
+
+
+def _roll_adjust(s: pd.Series, symbol: str) -> tuple[pd.Series, float | None]:
+    """CNBC 최신값(@SP.1 등 = 거래 많은 월물)이 붙은 선물 시계열을 같은 월물 기준으로 맞춘다.
+    만기 주간엔 Yahoo 일봉(ES=F)은 아직 근월물(12월물), CNBC는 다음 월물(3월물)이라 두 월물 가격 차(~1%)가
+    등락률에 섞인다 (2026-12-14: 카드 +1.45%, 실제 +0.54%). → 일봉 이력에 비율(CNBC 전일 종가 ÷ Yahoo 전일 종가)을 곱해
+    CNBC 월물 기준으로 잇고(비율 조정 연결), 전일 대비는 CNBC 전일 종가로. 반환: (시계열, 전일 종가 또는 None)."""
+    try:
+        q = get_cnbc_futures_last().get(symbol)
+    except Exception:
+        return s, None
+    if not q or q[2] is None or len(s) < 2:
+        return s, None
+    if s.index[-1] != q[1].tz_convert("Asia/Seoul").tz_localize(None):
+        return s, None  # 마지막 점이 CNBC 값이 아님 (Yahoo 분봉 대체 등)
+    prev = q[2]
+    ratio = prev / float(s.iloc[-2])
+    if abs(ratio - 1) > ROLL_GAP:
+        s = pd.concat([s.iloc[:-1] * ratio, s.iloc[-1:]])
+    return s, prev
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -231,6 +260,7 @@ def _with_live(s: pd.Series, symbol: str) -> pd.Series:
     live = None
     try:
         live = get_cnbc_futures_last().get(symbol)
+        live = live[:2] if live else None
     except Exception:
         pass
     try:
@@ -282,8 +312,10 @@ def get_snapshot(key: str) -> dict | None:
         return None
     if symbol in ASIA_INDEX_TZ and len(s):
         s = fill_daily_gaps(s, symbol)
+    fut_prev = None
     if source == "yahoo" and len(s):
         s = _with_live(s, symbol)
+        s, fut_prev = _roll_adjust(s, symbol)
     elif source == "naver" and len(s):
         s = _with_naver_live(s, symbol)
     elif source == "krx" and len(s):
@@ -298,6 +330,8 @@ def get_snapshot(key: str) -> dict | None:
     live_prev = _cnbc_prev(source, symbol, s.index[-1])
     if live_prev is not None:  # 실시간 금리는 같은 출처(CNBC) 전일 종가 대비
         prev = live_prev
+    if fut_prev is not None:  # CME 선물은 같은 월물(CNBC) 전일 종가 대비
+        prev = fut_prev
     if source == "kisn":  # 야간선물은 직전 주간 종가(기준가) 대비
         prev = night_base
     asof, asof_kind = _asof(key, symbol, s.index[-1])

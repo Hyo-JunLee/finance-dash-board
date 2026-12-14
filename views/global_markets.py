@@ -408,6 +408,10 @@ else:
     todo = earn[earn["실제 EPS"].isna()].assign(**{"한국 시간": lambda d: d["시점"].map(KST_HINT).fillna("-")})
     fmt = {"시총($bn)": "{:,.0f}", "예상 EPS": "{:.2f}", "실제 EPS": "{:.2f}",
            "서프라이즈(%)": "{:+.1f}%"}
+    # 표의 빈 숫자 칸은 Streamlit이 na_rep 대신 'None'으로 그려서, 예상 EPS는 글자로 미리 바꿔 둔다 (예정·최근 모두)
+    eps_txt = {"예상 EPS": lambda d: d["예상 EPS"].map(lambda v: "-" if pd.isna(v) else f"{v:.2f}")}
+    done, todo = done.assign(**eps_txt), todo.assign(**eps_txt)
+    fmt.pop("예상 EPS")
     l, r = st.columns([3, 2], gap="large")
     with l:
         st.markdown(f"**예정** (미국 날짜 · {us_today:%m/%d} 이후)")

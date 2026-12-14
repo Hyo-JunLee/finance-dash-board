@@ -81,8 +81,9 @@ def render_news(df: pd.DataFrame, query: str = "", show_summary: bool = True, ot
 
 
 # ── 차트 ─────────────────────────────────────────────
-# 다크 테마 기준 범주형 팔레트(고정 순서). 차트당 최대 3개 시리즈
-SERIES_COLORS = ["#3987e5", "#d95926", "#199e70"]
+# 다크 테마 기준 범주형 팔레트(고정 순서). 색 수보다 시리즈가 많으면 zip에서 뒤 시리즈가 빠지므로 넉넉히 둔다
+# (2026-12-14: 지수 비교 4개 중 러셀 2000이 안 그려졌음)
+SERIES_COLORS = ["#3987e5", "#d95926", "#199e70", "#c9a227", "#9b6bd6", "#8a8f98"]
 # 상승·하락(양수·음수) 색은 국내 관례(상승 빨강, 하락 파랑)로 통일. 화면 CSS는 app.py가 :root 변수(--up 등)로 넣는다
 UP_COLOR, DOWN_COLOR = "#e66767", "#3987e5"
 UP_SOFT, DOWN_SOFT = "#ef8b8b", "#8fbaf0"                          # 옅은 배경 위 글자색
@@ -151,7 +152,7 @@ def curve_chart(df, title: str | None = None, height: int = 300):
     import plotly.graph_objects as go
 
     fig = go.Figure()
-    for col, color, dash in zip(df.columns, SERIES_COLORS, ["solid", "dot", "dash"]):
+    for col, color, dash in zip(df.columns, SERIES_COLORS, ["solid", "dot", "dash", "dashdot", "longdash", "longdashdot"]):
         fig.add_scatter(
             x=df.index, y=df[col], name=col, mode="lines+markers",
             line=dict(color=color, width=2, dash=dash), marker=dict(size=8),
