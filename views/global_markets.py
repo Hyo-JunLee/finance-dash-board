@@ -267,9 +267,9 @@ def _derivatives_us() -> None:
         with c0:
             show_chart(term_structure_chart({"오늘": term(last), "1주 전": term(ago(7)), "1개월 전": term(ago(30))}))
         ratio, ratio_w = last["^VIX"] / last["^VIX3M"], ago(7)["^VIX"] / ago(7)["^VIX3M"]
-        c1.metric("VIX / VIX3M", f"{ratio:.2f}", f"1주 전 {ratio_w:.2f}", delta_color="off", delta_arrow="off",
+        state = dv.term_state(ratio).split(" — ")[0] + (" ⚠️" if ratio >= 1 else "")  # 카드 밖에 홀로 뜨던 글자를 카드 안으로
+        c1.metric("VIX / VIX3M", f"{ratio:.2f}", f"{state} · 1주 전 {ratio_w:.2f}", delta_color="off", delta_arrow="off",
                   border=True, help=dv.term_state(ratio) + " · 1 이상 = 백워데이션")
-        c1.caption(dv.term_state(ratio).split(" — ")[0] + (" ⚠️" if ratio >= 1 else ""))
         for col, t, desc in ((c2, "^SKEW", "S&P 500 급락(꼬리위험)에 대비한 옵션 수요. 100 = 정규분포, 높을수록 급락 헤지 수요 큼"),
                              (c3, "^VVIX", "VIX 옵션의 내재변동성 = 변동성의 변동성. 높으면 VIX가 크게 튈 수 있다는 기대")):
             s1 = vol[t].dropna() if t in vol else pd.Series(dtype=float)
@@ -360,8 +360,10 @@ def _quote_section() -> None:
                                                        na_position="last").drop(columns="_r")
         q = q.assign(종목=q["종목"].where(~q["관심"], "⭐ " + q["종목"])).drop(columns="관심")
         # 프리마켓·애프터마켓·야간 중엔 시간외 등락률·가격을 종목 바로 옆으로 (휴대폰에서 가로 스크롤 없이 보이게)
-        extended = gm.market_session(pd.Timestamp.now(tz=gm.NY)) in ("프리마켓", "애프터마켓", "야간")
-        order = (["종목", "시간외 등락률", "시간외 가격", "등락률", "현재가", "시간외 시각", "시간외 구분", "전일 대비",
+        session = gm.market_session(pd.Timestamp.now(tz=gm.NY))
+        extended = session in ("프리마켓", "애프터마켓", "야간")
+        # 시간외엔 '상태' 열이 세션(🌙 애프터마켓 등)을 보여 주므로 같은 말인 '시간외 구분'은 숨김
+        order = (["종목", "시간외 등락률", "시간외 가격", "등락률", "현재가", "시간외 시각", "전일 대비",
                   "티커", "섹터", "시가총액($bn)", "상태", "기준 시각"] if extended else None)
         st.dataframe(
             q.style.map(_ret_color, subset=["전일 대비", "등락률", "시간외 등락률"])
@@ -371,8 +373,13 @@ def _quote_section() -> None:
             hide_index=True, width="stretch", height=min(38 + 35 * len(q), 38 + 35 * 15), column_order=order,
             column_config={"종목": st.column_config.TextColumn(pinned=True)},
         )
-        live = (quotes["상태"] != "마감").sum()
-        st.caption(f"{len(q)}개 종목 · 전 거래일 정규장 종가 대비 · 장중 {live}개 · 열 제목을 누르면 정렬 · 1분마다 자동 갱신")
+        if extended:  # 시간외엔 '장중'이 아니라 그 세션에 체결이 있는 종목 수
+            live = f" · {session} 체결 {quotes['시간외 가격'].notna().sum()}개"
+        elif session == "정규장":
+            live = f" · 장중 {(quotes['상태'] != '마감').sum()}개"
+        else:
+            live = ""
+        st.caption(f"{len(q)}개 종목 · 전 거래일 정규장 종가 대비{live} · 열 제목을 누르면 정렬 · 1분마다 자동 갱신")
         how_to_read(
             "기준 시각은 한국 시간 · 장중은 Yahoo 1분봉 최신값 (최대 15분 지연), 마감은 뉴욕 16:00 종가 · TSMC는 뉴욕 상장 ADR(TSM)",
             "**시간외**: 애프터마켓(뉴욕 16:00\\~20:00, 한국 06:00\\~10:00 · 서머타임 05:00\\~09:00)은 그날 정규장 종가 대비, "

@@ -5,7 +5,7 @@ import streamlit as st
 
 from data import portfolio as pf
 from data.global_markets import get_closes
-from ui import DOWN_COLOR, UP_COLOR, bar_chart, line_chart, returns_bar, show_chart
+from ui import DOWN_COLOR, NEUTRAL_COLOR, UP_COLOR, bar_chart, line_chart, returns_bar, show_chart
 
 st.title("내 포트폴리오")
 st.caption("미국 주식·ETF · USD 기준 · 평균단가 이동평균법 · 기록은 이 맥의 portfolio/portfolio.db에만 저장")
@@ -195,7 +195,7 @@ with tabs[0]:
         with r:
             w = table.set_index("종목")["비중"].sort_values()
             fig = returns_bar(w, "비중", height=max(240, 40 * len(table)))
-            fig.update_traces(marker_color="#3987e5", text=[f"{v:.1f}%" for v in w.values],
+            fig.update_traces(marker_color=NEUTRAL_COLOR, text=[f"{v:.1f}%" for v in w.values],
                               hovertemplate="%{y}: %{x:.1f}%<extra></extra>")
             show_chart(fig)
 

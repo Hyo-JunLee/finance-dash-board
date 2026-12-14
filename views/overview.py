@@ -333,6 +333,12 @@ with cal_col:
                 help="매월 셋째 금요일 (휴장이면 전날) · 3·6·9·12월은 주가지수 선물·옵션, 개별 주식 선물·옵션이 함께 만기되는 "
                      "쿼드러플 위칭 — 만기 전후 거래량·변동성이 커지기 쉬움. 규칙 계산")
 
+@st.fragment(run_every="60s")  # 발표 30분 뒤 올라오는 해석을 새로고침 없이 반영 (파일 읽기만)
+def _release_insights() -> None:
+    from data.release_insight import load as load_insights
+    render_release_insights(load_insights(), previous=3)
+
+
 @st.fragment(run_every="60s")  # 1분마다: 발표 시간대엔 2분 캐시라 ⚡속보가 바로 반영, 그 밖엔 캐시 그대로
 def _recent_board() -> None:
     with st.spinner("FRED 지표 불러오는 중..."):
@@ -342,10 +348,12 @@ def _recent_board() -> None:
             st.warning(f"FRED 지표를 불러오지 못했습니다: {str(e)[:80]}")
             return
     recent = recent.sort_values("발표", ascending=False, na_position="last")  # 최근 발표순
-    from data.release_insight import load as load_insights
-    render_release_insights(load_insights(), previous=3)
     release_board(recent, dense=True)
 
+
+with cal_col:  # 🧠 발표 해석은 일정 아래(왼쪽)에 — 오른쪽 발표 표만 길어 왼쪽에 큰 빈칸이 생기던 것 (2026-12-14)
+    st.markdown("")
+    _release_insights()
 
 with recent_col:
     st.subheader("📊 최근 발표된 주요 지표")
