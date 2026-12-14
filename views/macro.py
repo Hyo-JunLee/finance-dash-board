@@ -311,25 +311,6 @@ def _safe(fn, what: str) -> None:
         st.caption(f"{what}을(를) 불러오지 못했습니다: {str(e)[:80]}")
 
 
-def _liquidity() -> None:
-    """🏛️ 연준 유동성: 총자산(양적긴축) · 지급준비금 · 역레포 · 재무부 계좌(TGA)."""
-    def draw():
-        assets = m.fred("WALCL") / 1e6
-        res, rrp, tga = m.fred("WRESBAL") / 1e6, m.fred("RRPONTSYD") / 1e3, m.fred("WTREGEN") / 1e6
-        st.markdown("**💧 연준 유동성** · 금리 말고 대차대조표 쪽 긴축 강도 (조 달러, FRED 주간·일간)")
-        l, r = st.columns(2)
-        with l:
-            show_chart(line_chart({"연준 총자산": clip(assets)}, "연준 총자산 (줄면 양적긴축)", unit="T", decimals=2))
-        with r:
-            show_chart(line_chart({"지급준비금": clip(res), "역레포": clip(rrp), "재무부 계좌(TGA)": clip(tga)},
-                                  "은행 지급준비금 · 역레포 · TGA", unit="T", decimals=2))
-        how_to_read(
-            "**지급준비금** = 은행이 연준에 맡긴 돈 (시중 유동성의 바닥) · 너무 줄면 단기자금 금리가 튐 (2019년 9월 레포 사태)",
-            "**역레포·TGA**가 늘면 그만큼 지급준비금이 빠져나감 (역레포 = 머니마켓펀드 대기 자금, TGA = 재무부 현금)",
-            "총자산은 수요일 기준 주간 (목요일 오후 공개) · 역레포는 일간")
-    _safe(draw, "연준 유동성")
-
-
 def _wages() -> None:
     """👷 임금 상승률: 평균 시간당 임금(월간) · 고용비용지수 임금(분기, 구성 변화 영향 적음)."""
     def draw():
@@ -515,11 +496,10 @@ def _body() -> None:
         with r:
             show_chart(line_chart({"2년물 − 기준금리": clip(gap)}, "시장이 반영한 정책 경로 (2년물 − 기준금리 중간값)",
                                   unit="bp", hline=0, hline_label="0 아래 = 인하 기대", decimals=0))
-        _liquidity()
         meetings = [d for d in fomc_meetings() if d >= today][:8]
         if meetings:
             st.caption("**FOMC 일정 (결정일)** · " + " · ".join(f"{d:%y/%m/%d}" for d in meetings)
-                       + " · 출처: federalreserve.gov · 수익률 곡선·장단기 금리차는 채권 화면")
+                       + " · 출처: federalreserve.gov · 수익률 곡선·장단기 금리차·연준 유동성(대차대조표)은 채권 화면")
         st.markdown("**🌐 주요 중앙은행** · 정책금리와 다음 결정일")
         from data.central_banks import meetings as cb_meetings, policy_rates
         from ui import central_bank_html
