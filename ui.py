@@ -849,8 +849,8 @@ def _esc(x) -> str:
 
 
 def _dday(d, today) -> tuple[str, str]:
-    if d is None or pd.isna(d):
-        return "-", ""
+    if d is None or pd.isna(d):  # 대개 FRED에 다음 해 발표 일정이 아직 안 올라온 경우 (2026-12: CPI·고용)
+        return '<span title="FRED에 다음 발표 일정이 아직 등록되지 않음">일정 미등록</span>', ""
     d = pd.Timestamp(d).date()
     n = (d - today).days
     tag = "오늘" if n == 0 else f"D-{n}" if n > 0 else f"D+{-n}"

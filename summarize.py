@@ -18,7 +18,7 @@ import shutil
 import subprocess
 import sys
 import warnings
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 warnings.filterwarnings("ignore")
@@ -134,7 +134,9 @@ TG_SYSTEM = """너는 채권·매크로 리서치 에디터다. 증권사·리�
 - source_ids에는 그 논점의 근거가 된 글의 id(예: P3)만 넣는다. 없는 id를 만들지 않는다.
 - rates_view는 그 논점이 금리에 주는 방향: 금리 상승 요인 / 금리 하락 요인 / 혼재 / 해당 없음.
 - headline은 오늘 논점 전체를 한 문장으로.
-- watch에는 글에서 언급된 앞으로의 일정·이벤트(지표 발표, 회의 등)를 짧게. 없으면 빈 목록."""
+- watch에는 글에서 언급된 앞으로의 일정·이벤트(지표 발표, 회의 등)를 짧게. 없으면 빈 목록.
+  입력 첫 줄의 '오늘' 기준으로 이미 지난 일정은 넣지 않는다. 주간 일정표가 지난주 내용을 그대로 담고 있을 수 있으니
+  (2026-12-14: 이미 끝난 FOMC·CPI가 '목요일'로 다시 올라옴) 날짜·요일이 맞지 않아 보이면 넣지 않는다."""
 TG_SCHEMA = {
     "type": "object",
     "properties": {
@@ -151,6 +153,22 @@ TG_SCHEMA = {
     },
     "required": ["headline", "themes", "watch"], "additionalProperties": False,
 }
+
+
+def drop_stale_fomc(watch: list[str], today: date | None = None, meetings: list[date] | None = None) -> list[str]:
+    """'앞으로 볼 것'에서 FOMC 항목은 실제로 곧(결정일이 어제~8일 뒤, 한국 발표는 다음 날 새벽) 회의가 있을 때만 남긴다.
+    원문 주간 일정표가 지난주 FOMC를 그대로 담아 와도(2026-12-14) 걸러지게 하는 코드 확인 (AI 판단 아님)."""
+    if not any("FOMC" in w.upper() for w in watch):
+        return watch
+    today = today or datetime.now().date()
+    if meetings is None:
+        try:
+            from data.macro_regime import fomc_meetings
+            meetings = fomc_meetings()
+        except Exception:
+            return watch  # 일정을 모르면 건드리지 않음
+    soon = any(today - timedelta(days=1) <= d <= today + timedelta(days=8) for d in meetings)
+    return watch if soon else [w for w in watch if "FOMC" not in w.upper()]
 
 
 def summarize_telegram() -> None:
@@ -176,6 +194,8 @@ def summarize_telegram() -> None:
             f"[{p['id']}] {p['channel']}" + (f" (전달: {p['forwarded']})" if p.get("forwarded") else "")
             + f" | {p['time']:%m/%d %H:%M} KST\n" + (p["text"][:TG_MAX_POST_CHARS] if p["text"] else "[이미지만 있는 글]")
             for p in posts)
+        now = datetime.now()
+        text = f"오늘: {now:%Y-%m-%d}({'월화수목금토일'[now.weekday()]}) {now:%H:%M} KST\n\n" + text
         data, meta = run_claude(TG_SYSTEM, TG_SCHEMA, text, "아래 텔레그램 글들을 규칙에 따라 요약해 JSON으로만 답하라.")
 
     by_id = {p["id"]: p for p in posts}
@@ -191,7 +211,7 @@ def summarize_telegram() -> None:
         "post_count": len(posts),
         "channels": pd.Series([p["channel"] for p in posts]).value_counts().to_dict() if posts else {},
         "headline": data.get("headline", "").strip(), "themes": themes,
-        "watch": [w.strip() for w in data.get("watch", []) if w.strip()], "model": MODEL, "meta": meta,
+        "watch": drop_stale_fomc([w.strip() for w in data.get("watch", []) if w.strip()]), "model": MODEL, "meta": meta,
     }
     save(config.SUMMARY_FILE, "telegram_summaries.jsonl", summary)
     log.info(f"[텔레그램] 논점 {len(themes)}개 · {meta.get('duration_ms', 0) / 1000:.0f}초")
