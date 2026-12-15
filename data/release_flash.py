@@ -39,9 +39,8 @@ EXTRA = {"average hourly earnings", "average hourly earnings (yoy)", "adp nonfar
          "adp employment change weekly",  # ADP 주간 NER Pulse (화 08:15 ET, 4주 평균 주당 증감, 자료실에서 직접)
          "s&p global services pmi", "s&p global manufacturing pmi", "s&p global composite pmi",
          # 미시간대 소비자심리·기대인플레 (10:00 ET, 월 2회 예비·확정) — 속보만, AI 해석 없음
-         "michigan consumer sentiment", "michigan 1-year inflation expectations", "michigan 5-year inflation expectations",
-         # FOMC 기준금리 결정 (14:00 ET, 연준 성명서에서 직접) — 속보만, 성명서 요약·시장 반응은 🏛️ 메시지(data/fed_comms.py)
-         "fed interest rate decision"}
+         "michigan consumer sentiment", "michigan 1-year inflation expectations", "michigan 5-year inflation expectations"}
+# FOMC 기준금리 결정(14:00 ET)은 이 창(08:10~12:30) 밖이라 🏦 통화정책 결정 속보(data/cb_flash.py)에서 보냄
 # 전월비·전년비가 같은 이름으로 두 줄 오는 지표 → 이전치 절댓값이 작은 쪽이 전월비
 DUAL = {"cpi", "core cpi", "ppi", "core ppi", "pce price index", "core pce price index", "retail sales",
         "average hourly earnings"}
