@@ -87,10 +87,11 @@ def breakeven_10y(years: int = 10) -> pd.Series:
 
 @st.cache_data(ttl=60 * 60, show_spinner=False)
 def yield_curves() -> pd.DataFrame:
-    """최근 종가 / 1개월 전 / 1년 전 수익률 곡선. 행=만기, 열=시점 라벨."""
+    """최근 종가 / 1주 전 / 1개월 전 / 1년 전 수익률 곡선 (재무부 종가). 행=만기, 열=시점 라벨 '최근 (26/12/15)'."""
     df = get_treasury_curve(date.today() - timedelta(days=400))[CURVE_COLS].dropna(how="all")
     last = df.index[-1]
-    picks = {"최근": last, "1개월 전": last - pd.DateOffset(months=1), "1년 전": last - pd.DateOffset(years=1)}
+    picks = {"최근": last, "1주 전": last - pd.DateOffset(weeks=1), "1개월 전": last - pd.DateOffset(months=1),
+             "1년 전": last - pd.DateOffset(years=1)}
     out = {}
     for label, target in picks.items():
         row = df[df.index <= target].iloc[-1]

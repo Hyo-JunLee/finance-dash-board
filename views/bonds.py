@@ -17,7 +17,7 @@ from data.macro import yahoo
 from data.market import card_context, fmt_asof, get_snapshot
 from data.rates import NOMINAL, get_treasury_curve
 from data.intraday import session_bounds
-from ui import CONTEXT_CSS, SERIES_COLORS, how_to_read, render_bond_briefs, _base_layout, curve_chart, kpi, line_chart, rate_card, returns_bar, show_chart
+from ui import CONTEXT_CSS, DOWN_COLOR, SERIES_COLORS, UP_COLOR, how_to_read, render_bond_briefs, _base_layout, curve_chart, kpi, line_chart, rate_card, returns_bar, show_chart
 
 st.title("채권")
 _h1, _h2 = st.columns([6, 1], vertical_alignment="bottom")
@@ -736,6 +736,35 @@ with tabs[0]:
 
 # ── 2. 곡선 움직임 ───────────────────────────────────
 with tabs[1]:
+    # 미국 국채 수익률 곡선: 최근 vs 1주·1개월·1년 전 + 그때 대비 판정
+    try:
+        from data.macro import yield_curves
+        curves = yield_curves()
+    except Exception as e:
+        curves = None
+        st.caption(f"수익률 곡선을 불러오지 못했습니다: {str(e)[:80]}")
+    if curves is not None and not curves.empty:
+        l, r = st.columns([1, 1], gap="large")
+        with l:
+            show_chart(curve_chart(curves, "미국 국채 수익률 곡선", height=320))
+        with r:
+            st.markdown("##### 그때와 비교")
+            cmp = b.curve_compare(curves)
+            slope_cols = ["10Y−2Y(bp)", "10Y−3M(bp)"]
+
+            def _slope_color(v):  # 금리차 확대(스티프닝) 빨강, 축소(플래트닝) 파랑 — 좋고 나쁨 아님
+                return f"color: {UP_COLOR if v > 0.5 else DOWN_COLOR if v < -0.5 else 'inherit'}"
+            st.dataframe(
+                cmp.style.format({c: "{:+.0f}" for c in ["2년(bp)", "10년(bp)"] + slope_cols})
+                .map(_slope_color, subset=slope_cols),
+                hide_index=True, width="stretch",
+                column_config={"판정": st.column_config.TextColumn(width="medium"),
+                               "10Y−2Y(bp)": st.column_config.Column(help="장단기 금리차 변화. + = 스티프닝(확대), − = 플래트닝(축소)"),
+                               "10Y−3M(bp)": st.column_config.Column(help="10년 − 3개월 금리차 변화 (연준 정책금리에 가까운 단기물 기준)")})
+            st.caption("지금 − 그때 (bp), 괄호 = 그때 날짜 · 판정 = 2년·10년 변화 기준 (아래 분류와 같음): 불 = 금리 하락, 베어 = 상승, "
+                       "스티프닝 = 10Y−2Y 확대, 플래트닝 = 축소 · 출처: 재무부 종가",
+                       help="\n\n".join(f"**{k}**: {v}" for k, v in b.REGIMES.items()))
+        st.divider()
     c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
     c1.markdown("##### 2년·10년 금리 변화로 본 곡선 국면")
     freq_label = c2.segmented_control("단위", ["일간", "주간", "월간"], default="일간", key="mv_freq") or "일간"

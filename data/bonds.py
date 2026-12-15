@@ -121,6 +121,21 @@ def classify_move(d2: float, d10: float, eps: float = 0.5) -> str:
     return f"{'불' if bull else '베어'} {'스티프닝' if steep else '플래트닝'}"
 
 
+def curve_compare(curves: pd.DataFrame) -> pd.DataFrame:
+    """수익률 곡선 스냅숏(행=만기 '3M'·'2Y'·'10Y'…, 열=시점, 첫 열=최근) → 지금이 그때보다 어떻게 변했나.
+    [비교 '1주 전 (12/07)', 2년(bp), 10년(bp), 10Y−2Y(bp), 10Y−3M(bp), 판정] — 판정은 classify_move (2년·10년 기준)."""
+    now = curves.iloc[:, 0]
+    rows = []
+    for col in curves.columns[1:]:
+        then = curves[col]
+        d = (now - then) * 100
+        day = col.split(" (")[-1].rstrip(")")
+        rows.append({"비교": f"{col.split(' (')[0]} ({day[3:]})",  # '1주 전 (12/07)
+                     "2년(bp)": d["2Y"], "10년(bp)": d["10Y"], "10Y−2Y(bp)": d["10Y"] - d["2Y"],
+                     "10Y−3M(bp)": d["10Y"] - d["3M"], "판정": classify_move(d["2Y"], d["10Y"])})
+    return pd.DataFrame(rows)
+
+
 @st.cache_data(ttl=60 * 60, show_spinner=False)
 def curve_moves(freq: str = "D", years: int = 3) -> pd.DataFrame:
     """기간별(일/주/월) 2년·10년 변화와 국면. freq: D, W(금요일 기준), M(월말)."""
