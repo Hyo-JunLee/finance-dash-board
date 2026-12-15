@@ -103,3 +103,31 @@ def test_run_claude_retries_once_on_bad_json(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError):
         summarize.run_claude("s", {}, "t", "i")
     assert len(calls) == 1
+
+
+def test_news_extra_slots(tmp_path, monkeypatch):
+    allslots = sm.SLOTS + sm.NEWS_SLOTS
+    assert sm.due_slot(datetime(2026, 12, 15, 12, 5), allslots) == datetime(2026, 12, 15, 12, 0)
+    assert sm.due_slot(datetime(2026, 12, 16, 7, 0), allslots) == datetime(2026, 12, 15, 22, 0)
+    assert sm.due_slot(datetime(2026, 12, 15, 12, 5)) == datetime(2026, 12, 15, 8, 30)   # 전체 회차는 그대로
+    f = tmp_path / "news.json"
+    f.write_text("{}")
+    t = datetime(2026, 12, 15, 8, 31).timestamp()
+    os.utime(f, (t, t))
+    monkeypatch.setattr(sm, "JOB_FILES", {"summarize_news_extra": f})
+    monkeypatch.setattr(sm, "NEWS_SKIP_STATE", tmp_path / "skip.json")
+    slot = datetime(2026, 12, 15, 12, 0)
+    assert sm.pending_jobs(slot, [sm.summarize_news_extra]) == [sm.summarize_news_extra]
+    (tmp_path / "skip.json").write_text('{"slot": "2026-12-15T12:00"}')                # 새 기사 적어 건너뜀
+    assert sm.pending_jobs(slot, [sm.summarize_news_extra]) == []
+
+
+def test_new_since_last(tmp_path, monkeypatch):
+    import pandas as pd
+    f = tmp_path / "n.json"
+    f.write_text('{"generated_at": "2026-12-15 08:30"}')
+    monkeypatch.setattr(sm.config, "NEWS_SUMMARY_FILE", f)
+    news = pd.DataFrame({"time": pd.to_datetime(["2026-12-15 08:00", "2026-12-15 09:00", "2026-12-15 11:00"])})
+    assert sm.new_since_last(news) == 2
+    monkeypatch.setattr(sm.config, "NEWS_SUMMARY_FILE", tmp_path / "none.json")
+    assert sm.new_since_last(news) is None

@@ -26,7 +26,7 @@ st.caption(f"조회 시각 {datetime.now():%Y-%m-%d %H:%M} · 10분마다 갱신
 summary = load_news_summary()
 if summary and summary.get("issues"):
     made = pd.Timestamp(summary["generated_at"])
-    with st.expander(f"🗞️ 오늘의 이슈 · {made:%m/%d %H:%M} AI 요약 (하루 2회 08:30·16:00) — 펼쳐서 이슈별 원문 기사 보기"):
+    with st.expander(f"🗞️ 오늘의 이슈 · {made:%m/%d %H:%M} AI 요약 (08:30·12:00·16:00·22:00, 새 기사 적으면 건너뜀) — 펼쳐서 이슈별 원문 기사 보기"):
         render_issues(summary, per_region=6)
 
 # ── 필터 ─────────────────────────────────────────────

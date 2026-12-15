@@ -1,4 +1,5 @@
 """AI 요약 (Claude Code 헤드리스 실행) — 하루 2회 08:30·16:00 (기업 뉴스는 08:30만), scripts/install_summarizer.sh
+  · 오늘의 이슈(뉴스)만 12:00·22:00에 한 번 더 — 직전 요약 이후 새 기사가 NEWS_MIN_NEW건 이상일 때만 (적으면 건너뜀)
 
 1) 텔레그램 리서치 6개 채널 최근 24시간 글 → 채권·매크로 논점 3~5개
 2) 뉴스 헤드라인 최근 12시간 → 국내·해외 이슈 각 4~5개 (기사 수로 화제성 표시)
@@ -248,7 +249,17 @@ NEWS_SCHEMA = {
 }
 
 
-def summarize_news() -> None:
+def new_since_last(news: pd.DataFrame) -> int | None:
+    """직전 이슈 요약 이후 올라온 기사 수 (직전 요약이 없으면 None)."""
+    try:
+        prev = pd.Timestamp(json.loads(config.NEWS_SUMMARY_FILE.read_text())["generated_at"])
+    except Exception:
+        return None
+    return int((news["time"] > prev).sum())
+
+
+def summarize_news(min_new: int = 0) -> bool:
+    """오늘의 이슈. min_new > 0이면 직전 요약 이후 새 기사가 그만큼 안 되면 AI를 부르지 않고 False."""
     news = get_news()
     news = news[news["time"] >= pd.Timestamp.now() - pd.Timedelta(hours=NEWS_WINDOW_HOURS)].sort_values("time")
     news = news.reset_index(drop=True)
@@ -256,6 +267,11 @@ def summarize_news() -> None:
     log.info(f"[뉴스] 최근 {NEWS_WINDOW_HOURS}시간 기사 {len(news)}건")
     if news.empty:
         raise RuntimeError("최근 기사 0건 (네트워크·피드 문제로 보임) — 직전 요약을 그대로 둡니다")
+    if min_new:
+        n = new_since_last(news)
+        if n is not None and n < min_new:
+            log.info(f"[뉴스] 직전 요약 이후 새 기사 {n}건 < {min_new}건 → 이번 회차 건너뜀")
+            return False
     text = "\n".join(f"[{r.id}] ({r.source}·{r.category}) {r.title}" + (f" — {r.summary[:80]}" if r.summary else "")
                      for r in news.itertuples())
     data, meta = run_claude(NEWS_SYSTEM, NEWS_SCHEMA, text, "아래 헤드라인을 규칙에 따라 이슈별로 묶어 JSON으로만 답하라.")
@@ -279,6 +295,7 @@ def summarize_news() -> None:
     save(config.NEWS_SUMMARY_FILE, "news_summaries.jsonl", payload)
     log.info(f"[뉴스] 이슈 {len(issues)}개 (국내 {sum(i['region'] == '국내' for i in issues)}, "
              f"해외 {sum(i['region'] == '해외' for i in issues)}) · {meta.get('duration_ms', 0) / 1000:.0f}초")
+    return True
 
 
 # ── 3) 바이사이드 관점 ───────────────────────────────
@@ -649,13 +666,16 @@ def wait_for_network(host: str = "t.me", timeout: int = 300) -> bool:
 
 
 SLOTS = ((8, 30), (16, 0))  # 정해진 실행 시각 (launchd StartCalendarInterval과 같게)
+NEWS_SLOTS = ((12, 0), (22, 0))  # 오늘의 이슈만 한 번 더 (새 기사가 NEWS_MIN_NEW건 이상일 때만)
+NEWS_MIN_NEW = 30
+NEWS_SKIP_STATE = config.CACHE_DIR / "news_extra_skip.json"  # 새 기사가 적어 건너뛴 회차 (따라잡기에서 다시 안 돌게)
 CATCHUP_MAX_ATTEMPTS = 6    # 한 회차당 따라잡기 재시도 상한 (인터넷 연결된 시도만 셈, 10분 간격 → 약 1시간)
 CATCHUP_STATE = config.CACHE_DIR / "summarize_catchup.json"
 
 
-def due_slot(now: datetime) -> datetime:
+def due_slot(now: datetime, slots=SLOTS) -> datetime:
     """지금 기준 가장 최근에 지나간 실행 회차 시각 (08:30 이전이면 전날 16:00)."""
-    today = [now.replace(hour=h, minute=m, second=0, microsecond=0) for h, m in SLOTS]
+    today = sorted(now.replace(hour=h, minute=m, second=0, microsecond=0) for h, m in slots)
     past = [t for t in today if t <= now]
     if past:
         return past[-1]
@@ -670,7 +690,15 @@ def slot_jobs(slot: datetime) -> list:
     return jobs
 
 
+def summarize_news_extra() -> None:
+    """12:00·22:00 오늘의 이슈 추가 회차. 새 기사가 적어 건너뛰면 그 회차를 끝난 것으로 기록."""
+    if not summarize_news(min_new=NEWS_MIN_NEW):
+        slot = due_slot(datetime.now(), SLOTS + NEWS_SLOTS)
+        NEWS_SKIP_STATE.write_text(json.dumps({"slot": slot.isoformat(timespec="minutes")}))
+
+
 JOB_FILES = {"summarize_telegram": config.SUMMARY_FILE, "summarize_news": config.NEWS_SUMMARY_FILE,
+             "summarize_news_extra": config.NEWS_SUMMARY_FILE,
              "summarize_buyside": config.BUYSIDE_SUMMARY_FILE, "summarize_bond_view": config.BOND_VIEW_FILE,
              "summarize_company_news": config.COMPANY_NEWS_FILE}
 
@@ -679,6 +707,12 @@ def pending_jobs(slot: datetime, jobs: list) -> list:
     """그 회차 시각 이후 결과 파일이 갱신되지 않은 작업 (성공하면 항상 파일을 쓰고, 실패하면 직전 것을 둔다)."""
     def done(job):
         f = JOB_FILES[job.__name__]
+        if job.__name__ == "summarize_news_extra":
+            try:
+                if json.loads(NEWS_SKIP_STATE.read_text()).get("slot") == slot.isoformat(timespec="minutes"):
+                    return True
+            except Exception:
+                pass
         return f.exists() and datetime.fromtimestamp(f.stat().st_mtime) >= slot
     return [j for j in jobs if not done(j)]
 
@@ -705,6 +739,10 @@ def main() -> int:
         jobs += [summarize_bond_view]
     if "--catchup" in sys.argv:
         jobs = pending_jobs(slot, jobs)
+        news_slot = due_slot(datetime.now(), SLOTS + NEWS_SLOTS)
+        if news_slot > slot and summarize_news not in jobs and pending_jobs(news_slot, [summarize_news_extra]):
+            jobs.append(summarize_news_extra)  # 12:00·22:00 오늘의 이슈 추가 회차
+            slot = news_slot
         if not jobs or _catchup_attempts(slot) >= CATCHUP_MAX_ATTEMPTS:
             return 0
         if not wait_for_network(timeout=60):  # 인터넷 없는 잠깐 깨어남: 시도 횟수를 쓰지 않고 다음 점검으로

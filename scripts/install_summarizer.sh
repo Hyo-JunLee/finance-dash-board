@@ -1,5 +1,6 @@
 #!/bin/zsh
 # AI 요약(summarize.py: 뉴스 이슈 + 텔레그램 리서치 + 바이사이드 관점 + 미국 기업 뉴스(08:30만), 10년물 판단은 alerts.py가 주간·이벤트 때만)을 launchd에 등록: 매일 08:30 · 16:00
+# 오늘의 이슈만 12:00 · 22:00 한 번 더 (새 기사 30건 이상일 때만, summarize.NEWS_SLOTS)
 # 정시 실행이 실패·누락돼도 10분마다 따라잡기 점검으로 그 회차를 다시 돌린다(summarize.py --catchup). 해제: zsh scripts/install_summarizer.sh uninstall
 set -e
 LABEL="com.kevinlee.market-dashboard-summarizer"
@@ -36,6 +37,8 @@ cat > "$PLIST" <<PLIST
     <array>
         <dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>30</integer></dict>
         <dict><key>Hour</key><integer>16</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Hour</key><integer>12</integer><key>Minute</key><integer>0</integer></dict>
+        <dict><key>Hour</key><integer>22</integer><key>Minute</key><integer>0</integer></dict>
     </array>
     <!-- 10분마다 따라잡기 점검: 정시에 맥이 꺼져 있었거나 인터넷 없이 깨어나 실패했으면 그 회차를 다시 돌린다
          (이미 성공한 회차면 아무것도 하지 않음) -->
@@ -48,4 +51,4 @@ PLIST
 
 launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
-echo "등록 완료: $LABEL (매일 08:30·16:00 + 10분마다 따라잡기, 로그: collected/summarize.log)"
+echo "등록 완료: $LABEL (매일 08:30·16:00, 이슈만 12:00·22:00 + 10분마다 따라잡기, 로그: collected/summarize.log)"
