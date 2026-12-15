@@ -282,7 +282,7 @@ NASDAQ_ROW = {"FOMC": ("United States", "fed interest rate decision"), "ECB": ("
               "BOK": ("Korea", "interest rate decision")}  # 나라 이름은 부분 일치 (한국 표기 미확인)
 
 
-def nasdaq_row(bank: str, day: date, now: datetime) -> dict:
+def nasdaq_row(bank: str, day: date, now: datetime, fetch_us=None) -> dict:
     """Nasdaq 일정의 그 결정 행 {'consensus', 'previous'} (미 동부 날짜로 조회, 1시간 캐시). 실패하면 {}."""
     from data.consensus import API, _HEADERS, parse_value
     tz = ZoneInfo(WINDOWS[bank][0])
@@ -301,11 +301,19 @@ def nasdaq_row(bank: str, day: date, now: datetime) -> dict:
             if rows:  # Nasdaq이 가끔 빈 응답 → 저장하지 않고 다음에 다시
                 path.write_text(json.dumps(rows, ensure_ascii=False))
     except Exception:
-        return {}
+        rows = []
     country, name = NASDAQ_ROW[bank]
     for x in rows:
         if country in (x.get("country") or "") and (x.get("eventName") or "").strip().lower() == name:
             return {"consensus": parse_value(x.get("consensus")), "previous": parse_value(x.get("previous"))}
+    if bank == "FOMC":  # Nasdaq이 빈 응답이면 대시보드가 저장해 둔 미국 일정(consensus.fetch_day, .cache/nasdaq)에서
+        try:
+            from data.consensus import fetch_day
+            for x in (fetch_us or fetch_day)(et_day):
+                if (x.get("eventName") or "").strip().lower() == name:
+                    return {"consensus": parse_value(x.get("consensus")), "previous": parse_value(x.get("previous"))}
+        except Exception:
+            pass
     return {}
 
 

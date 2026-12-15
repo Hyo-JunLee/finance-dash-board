@@ -127,3 +127,16 @@ def test_boe_window_and_line():
     assert cb.due(datetime(2026, 12, 17, 20, 55, tzinfo=KST), days) == []
     assert cb.line("BOE", {"rate": 4.0, "dir": 0, "vote": "7–2"}, {"consensus": 4.0, "previous": 4.0}) == \
         "• 영란은행(BOE) 기준금리 4.00% (동결) (예상 4.00%) = 부합\n  표결 7–2"
+
+
+def test_nasdaq_row_fomc_falls_back_to_us_calendar(tmp_path, monkeypatch):
+    monkeypatch.setattr(cb, "NASDAQ_DIR", tmp_path)
+
+    class Empty:
+        def raise_for_status(self): pass
+        def json(self): return {"data": {"rows": []}}
+    monkeypatch.setattr(cb.requests, "get", lambda *a, **k: Empty())
+    us = [{"eventName": "Fed Interest Rate Decision", "consensus": "4.25%", "previous": "4.00%"}]
+    now = datetime(2026, 12, 9, 14, 1, tzinfo=ZoneInfo("America/New_York"))
+    assert cb.nasdaq_row("FOMC", date(2026, 12, 9), now, fetch_us=lambda d: us) == {"consensus": 4.25, "previous": 4.0}
+    assert cb.nasdaq_row("ECB", date(2026, 12, 17), now, fetch_us=lambda d: us) == {}
