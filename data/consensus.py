@@ -8,7 +8,7 @@
 import json
 import re
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import requests
@@ -118,7 +118,36 @@ def _decimals(text: str | None) -> int:
     return len(m.group(1)) if m else 0
 
 
-def match_actual(release_et: datetime, title: str, forecast: str | None, previous: str | None) -> str | None:
+WORLD_DIR = config.CACHE_DIR / "nasdaq_world"
+EST = timezone(timedelta(hours=-5))  # Nasdaq 'gmt' 칸은 서머타임 없이 늘 UTC−5 (ECB 14:15 CET → 08:15, 8월 CPI 08:30 EDT → 07:30)
+
+
+def fetch_day_world(release_day: date) -> list[dict]:
+    """Nasdaq 일정 원본 (모든 나라, release_day는 UTC−5 날짜). 지난 날짜는 디스크에 영구 저장, 그 밖엔 5분 캐시."""
+    WORLD_DIR.mkdir(exist_ok=True)
+    path = WORLD_DIR / f"{release_day.isoformat()}.json"
+    today = datetime.now(EST).date()
+    cached = json.loads(path.read_text()) if path.exists() else None
+    age = time.time() - path.stat().st_mtime if path.exists() else 0
+    if cached and (release_day < today - timedelta(days=1) or age < 300):
+        return cached
+    try:
+        r = requests.get(API, params={"date": (release_day + timedelta(days=1)).isoformat()}, headers=_HEADERS, timeout=15)
+        r.raise_for_status()
+        rows = [{k: x.get(k) for k in ("gmt", "country", "eventName", "actual", "consensus", "previous")}
+                for x in (r.json().get("data") or {}).get("rows") or []]
+    except Exception:
+        if cached is not None:
+            return cached
+        raise
+    if rows:  # 가끔 오는 빈 응답은 저장하지 않음
+        path.write_text(json.dumps(rows, ensure_ascii=False))
+        return rows
+    return cached or []
+
+
+def match_actual(release_et: datetime, title: str, forecast: str | None, previous: str | None,
+                 rows: list[dict] | None = None) -> str | None:
     """ForexFactory 일정 1건에 해당하는 Nasdaq 실제치를 FF 표기 형식으로 반환 (없으면 None).
 
     두 사이트의 지표 이름이 달라(예: 'ISM Services PMI' ↔ 'ISM Non-Manufacturing PMI')
@@ -126,8 +155,8 @@ def match_actual(release_et: datetime, title: str, forecast: str | None, previou
     """
     from difflib import SequenceMatcher
 
-    rows = []
-    for x in fetch_day(release_et.date()):
+    cands, rows = (fetch_day(release_et.date()) if rows is None else rows), []
+    for x in cands:
         t = (x.get("gmt") or "").strip()
         if not re.fullmatch(r"\d{1,2}:\d{2}", t) or parse_value(x["actual"]) is None:
             continue

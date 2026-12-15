@@ -421,15 +421,91 @@ def _michigan() -> None:
     _safe(draw, "미시간대 기대인플레")
 
 
+def _world_calendar() -> None:
+    """이번 주 전 세계 경제지표·중앙은행 일정 (data/world_calendar.py)."""
+    from data.consensus import parse_value
+    from data.econ_calendar import actuals_bucket, ff_fetched_at, get_week_actuals
+    from data.world_calendar import COUNTRY, get_world_actuals, get_world_calendar
+    try:
+        cal = get_world_calendar()
+    except Exception as e:
+        st.warning(f"일정을 불러오지 못했습니다: {e}")
+        return
+    if cal.empty:
+        st.info("표시할 일정이 없습니다.")
+        return
+    c1, c2 = st.columns([2, 5])
+    with c1:
+        impacts = st.pills("중요도", ["High", "Medium", "Low"], default=["High", "Medium"], selection_mode="multi",
+                           format_func={"High": "🔴 높음", "Medium": "🟠 중간", "Low": "🟡 낮음"}.get, key="wc_impact")
+    present = [c for c in COUNTRY if c in set(cal["_cur"])]
+    with c2:
+        countries = st.pills("나라", present, default=present, selection_mode="multi", format_func=COUNTRY.get,
+                             key="wc_country")
+    view = cal[cal["_impact"].isin(list(impacts or []) + ["Holiday"]) & cal["_cur"].isin(countries or [])].copy()
+    if view.empty:
+        st.info("고른 조건에 맞는 일정이 없습니다.")
+        return
+    actuals = {}
+    for fn in (get_week_actuals, get_world_actuals):
+        try:
+            actuals.update(fn(actuals_bucket()))
+        except Exception:
+            pass
+    now = pd.Timestamp.now(tz="Asia/Seoul")
+    view.insert(0, "", view["일시(KST)"].map(lambda t: "✅" if t <= now else ""))
+    view.insert(view.columns.get_loc("예상"), "실제", view["_key"].map(actuals))
+    view[["실제", "예상", "이전"]] = view[["실제", "예상", "이전"]].fillna("-")
+    view["중요도"] = view["중요도"].str.split().str[0]
+    view["일시(KST)"] = view["일시(KST)"].map(lambda t: f"{t:%m/%d}({'월화수목금토일'[t.weekday()]}) {t:%H:%M}")
+    view = view.drop(columns=["_cur", "_impact", "_key"]).reset_index(drop=True)
+
+    def _actual_style(df: pd.DataFrame) -> pd.DataFrame:
+        styles = pd.DataFrame("", index=df.index, columns=df.columns)
+        for i in df.index:
+            a, f = parse_value(df.at[i, "실제"]), parse_value(df.at[i, "예상"])
+            if a is not None:
+                color = UP_COLOR if f is not None and a > f else DOWN_COLOR if f is not None and a < f else "inherit"
+                styles.at[i, "실제"] = f"color: {color}; font-weight: 600"
+        return styles
+
+    st.dataframe(
+        view.style.apply(_actual_style, axis=None), hide_index=True, width="stretch",
+        height=38 + 35 * min(len(view), 20),
+        column_config={
+            "": st.column_config.TextColumn(width=28, help="✅ 발표 완료"),
+            "일시(KST)": st.column_config.TextColumn(width=108),
+            "나라": st.column_config.TextColumn(width=90),
+            "중요도": st.column_config.TextColumn("", width=30, help="🔴 높음 · 🟠 중간 · 🟡 낮음 · ⚪ 휴일"),
+            "지표": st.column_config.TextColumn(width=240),
+            "실제": st.column_config.TextColumn(width=64, help="예상보다 높으면 빨강, 낮으면 파랑 (좋고 나쁨 판단 아님)"),
+            "예상": st.column_config.TextColumn(width=58),
+            "이전": st.column_config.TextColumn(width=58),
+        },
+    )
+    fetched = ff_fetched_at()
+    st.caption(f"{len(view)}개 일정 · 일정 수신 {fetched:%m/%d %H:%M} · 이번 주만" if fetched else f"{len(view)}개 일정 · 이번 주만")
+    how_to_read(
+        "일정·중요도·예상·이전: ForexFactory 이번 주 일정 (무료 파일엔 다음 주가 없음) · 중요도 = 발표 때 그 통화가 얼마나 움직일지에 대한 ForexFactory 평가",
+        "🇰🇷 국내(금통위·수출입동향)는 ForexFactory에 없어 한은·산업부 일정으로 따로 붙임 (금통위 🔴, 수출입동향 🟠, 시각은 통상 발표 시각)",
+        "실제: 미국은 데일리 브리핑 일정표와 같음 (BLS·BEA 직접 + Nasdaq), 그 밖은 Nasdaq 전 세계 일정에서 같은 나라·같은 시각 항목을 "
+        "이전치·예상치·이름으로 맞춤 → 못 맞춘 일정은 '-' (중국 일부·발언·회의 등)",
+        "미국 외 지표명은 자주 나오는 것만 한글로, 나머지는 원문 · 데일리 브리핑엔 미국 일정만",
+    )
+
+
 @st.fragment(run_every="60s")  # 1분마다 다시 그림: 발표 시간대엔 2분 캐시라 ⚡속보가 바로 반영, 그 밖엔 캐시 그대로라 가벼움
 def _body() -> None:
     from data.release_insight import load as load_insights
     render_release_insights(load_insights())
     _regime()
-    tabs = st.tabs(["🏛️ 통화정책", "🔥 물가", "👷 고용", "🏭 성장·소비", "🌡️ 금융 여건", "💱 달러·원자재", "🎯 서프라이즈"])
+    tabs = st.tabs(["🗓️ 경제 캘린더", "🏛️ 통화정책", "🔥 물가", "👷 고용", "🏭 성장·소비", "🌡️ 금융 여건", "💱 달러·원자재", "🎯 서프라이즈"])
+
+    with tabs[0]:
+        _world_calendar()
 
     # ── 통화정책 (수익률 곡선·장단기 금리차는 채권 화면) ───────────────
-    with tabs[0]:
+    with tabs[1]:
         from data.macro_regime import fomc_meetings, next_fomc
         from data.fed_rate import with_statement
         upper, lower, y2 = m.fred("DFEDTARU"), m.fred("DFEDTARL"), m.yields("2Y")
@@ -513,7 +589,7 @@ def _body() -> None:
         _fed_comms(today)
 
     # ── 물가 ─────────────────────────────────────────────
-    with tabs[1]:
+    with tabs[2]:
         rel_df, rel = _rel("물가")
         cpi, core, pce = m.fred("CPIAUCNS", "yoy"), m.fred("CPILFENS", "yoy"), m.fred("PCEPILFE", "yoy")
         bei, fwd = m.breakeven_10y(), m.fred("T5YIFR")
@@ -558,7 +634,7 @@ def _body() -> None:
             "**주거 제외 서비스** = CPI 서비스 중 주거비(임대료) 제외, 흔히 '슈퍼코어'에 가까운 개념")
 
     # ── 고용 ─────────────────────────────────────────────
-    with tabs[2]:
+    with tabs[3]:
         rel_df, rel = _rel("고용")
         nfp, ur = m.fred("PAYEMS", "diff"), m.fred("UNRATE")
         claims, claims4 = m.fred("ICSA") / 1000, m.fred("IC4WSA") / 1000
@@ -602,7 +678,7 @@ def _body() -> None:
             "**자발적 이직률**이 높을수록 일자리를 쉽게 옮긴다는 뜻 = 임금 상승 압력")
 
     # ── 성장·소비 ────────────────────────────────────────
-    with tabs[3]:
+    with tabs[4]:
         rel_df, rel = _rel("성장·소비")
         gdp = m.fred("A191RL1Q225SBEA")
         retail_mom, retail_yoy = m.fred("RSAFS", "mom"), m.fred("RSAFS", "yoy")
@@ -643,7 +719,7 @@ def _body() -> None:
         _ism()
 
     # ── 금융 여건 ────────────────────────────────────────
-    with tabs[4]:
+    with tabs[5]:
         rel_df, rel = _rel("금융 여건")
         hy, ig, nfci = m.fred("BAMLH0A0HYM2"), m.fred("BAMLC0A0CM"), m.fred("NFCI")
         vix, move, dxy = m.yahoo("^VIX"), m.yahoo("^MOVE"), m.yahoo("DX-Y.NYB")
@@ -672,11 +748,11 @@ def _body() -> None:
         st.caption("신용 스프레드·NFCI는 무료 실시간 소스가 없어 FRED(1일\\~1주 지연) 사용")
 
     # ── 달러·원자재 (가격은 데일리 브리핑 카드, 여기선 거시 변수와 겹쳐 보기) ──────
-    with tabs[5]:
+    with tabs[6]:
         _fx_commodities()
 
     # ── 서프라이즈 ───────────────────────────────────────
-    with tabs[6]:
+    with tabs[7]:
         _citi_surprise()
         st.divider()
         st.markdown("##### 발표별 서프라이즈 (최근 12주)")

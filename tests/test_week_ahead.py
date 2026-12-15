@@ -67,3 +67,16 @@ def test_next_week_line():
             date(2026, 12, 23): [{"eventName": "Fed Interest Rate Decision", "gmt": "14:00"}]}
     line = w.next_week_line(date(2026, 12, 21), fetch=lambda d: days.get(d, []), bok=[date(2026, 12, 24)])
     assert line == "12/22(화) GDP · 12/23(수) PCE · 12/24(목) FOMC·금통위"  # 발표 시각 KST 날짜로, 중복·비주요 제외
+
+
+def test_cb_rows_kst_times_and_range():
+    from datetime import date
+    days = {"ECB": {date(2026, 12, 17), date(2027, 2, 4)}, "BOE": {date(2026, 12, 17)}, "BOJ": {date(2026, 12, 18)}}
+    nas = lambda b, d: {"ECB": {"consensus": 2.75, "previous": 2.5}}.get(b, {})
+    rows = w.cb_rows(date(2026, 12, 14), date(2026, 12, 18), days, nasdaq=nas)
+    assert [(f"{x['t']:%m/%d %H:%M}", x["name"], x["timed"]) for x in rows] == [
+        ("12/17 21:00", "BOE 기준금리", True), ("12/17 22:15", "ECB 예금금리", True), ("12/18 12:00", "BOJ 정책금리", False)]
+    assert rows[1]["cons"] == "2.75%" and rows[1]["prev"] == "2.50%" and rows[0]["cons"] == ""
+    msg = w.build(date(2026, 12, 14), date(2026, 12, 18), [], [], [], [], cb=rows)
+    assert "🌐 해외 중앙은행" in msg and " 12/17(목) 22:15 ECB 예금금리 (2.75% / 2.50%)" in msg
+    assert " 12/18(금) 낮 (시각 미정) BOJ 정책금리" in msg

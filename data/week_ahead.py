@@ -6,6 +6,7 @@
   · ForexFactory의 연준 인사 발언·국채 입찰 줄은 빼고 아래 공식 출처로 (재무장관·대통령 발언은 남김)
 - 🗣️ 연준 인사 발언: 연준 공식 일정 (fed_comms.upcoming_events)
 - 🏦 국채 입찰: 재무부 예정 입찰 (bonds.auctions, Note·Bond만) — 마감 13:00 ET
+- 🌐 해외 중앙은행: ECB·BOE·BOJ 금리 결정 (회의일은 data/cb_flash.meeting_days, 예상·이전은 Nasdaq)
 - 🇰🇷 국내: 금통위·수출입동향 (kr_calendar.upcoming)
 - 👀 다음 주: 주요 지표 이름만 한 줄 (Nasdaq 일정 — ForexFactory엔 다음 주 일정이 없음)
 - ForexFactory 새 주 전환 시각 관찰: 주말(토·일 KST)마다 일정의 첫 날짜가 바뀐 시각을 .cache/ff_rollover.json에 기록
@@ -110,6 +111,31 @@ def auction_rows(mon: date, fri: date, df: pd.DataFrame) -> list[dict]:
     return out
 
 
+# 해외 중앙은행 결정 시각 (현지) — BOJ는 회의가 끝나는 대로라 시각 없음
+CB_ROWS = [("BOE", "Europe/London", time(12, 0), "BOE 기준금리"), ("ECB", "Europe/Berlin", time(14, 15), "ECB 예금금리"),
+           ("BOJ", "Asia/Tokyo", None, "BOJ 정책금리")]
+
+
+def cb_rows(mon: date, fri: date, days: dict[str, set[date]], nasdaq=None) -> list[dict]:
+    """ECB·BOE·BOJ 결정 [{t(KST), name, timed, cons, prev}] — 한국 날짜 월~토 (금요일 밤 미국 시각 일정까지)."""
+    out = []
+    for bank, tz, at, name in CB_ROWS:
+        for d in days.get(bank, ()):
+            t = datetime.combine(d, at or time(12, 0), ZoneInfo(tz)).astimezone(KST).replace(tzinfo=None)
+            if not (mon <= t.date() <= fri + timedelta(days=1)):
+                continue
+            nas = {}
+            if nasdaq:
+                try:
+                    nas = nasdaq(bank, d) or {}
+                except Exception:
+                    nas = {}
+            fmt = lambda v: f"{v:.2f}%" if v is not None else ""
+            out.append({"t": t, "name": name, "timed": at is not None,
+                        "cons": fmt(nas.get("consensus")), "prev": fmt(nas.get("previous"))})
+    return sorted(out, key=lambda x: x["t"])
+
+
 def kr_rows(mon: date, fri: date, events: list[dict]) -> list[dict]:
     end = fri + timedelta(days=1)  # 국내는 한국 날짜 월~토 (토요일 1일 수출입동향 포함)
     return [{"d": e["날짜"], "name": e["일정"], "note": e["비고"]} for e in events if mon <= e["날짜"] <= end]
@@ -123,7 +149,7 @@ SHORT = {"cpi": "CPI", "core cpi": "CPI", "ppi": "PPI", "core ppi": "PPI", "pce 
          "fed interest rate decision": "FOMC"}
 
 
-def next_week_line(mon: date, fetch=None, bok: list[date] = ()) -> str | None:
+def next_week_line(mon: date, fetch=None, bok: list[date] = (), cb: dict[str, set[date]] | None = None) -> str | None:
     """다음 주 주요 지표 한 줄: '12/22(화) GDP·PCE · 12/24(목) 고용보고서' (Nasdaq 일정, 발표 시각 KST 날짜 기준)."""
     from data.consensus import fetch_day
     fetch = fetch or fetch_day
@@ -144,6 +170,8 @@ def next_week_line(mon: date, fetch=None, bok: list[date] = ()) -> str | None:
     for d in bok:
         if mon <= d <= mon + timedelta(days=5):
             by_day.setdefault(d, []).append("금통위")
+    for x in cb_rows(mon, mon + timedelta(days=4), cb or {}):
+        by_day.setdefault(x["t"].date(), []).append(x["name"].split()[0])
     if not by_day:
         return None
     return " · ".join(f"{_day_head(d)} {'·'.join(v)}" for d, v in sorted(by_day.items()))
@@ -154,7 +182,7 @@ def _day_head(d: date) -> str:
 
 
 def build(mon: date, fri: date, econ: list[dict], fed: list[dict], auctions: list[dict], kr: list[dict],
-          fallback: bool = False, next_week: str | None = None) -> str:
+          fallback: bool = False, next_week: str | None = None, cb: list[dict] = ()) -> str:
     lines = [f"<b>🗓️ 이번 주 일정 · {mon:%m/%d}~{fri:%m/%d}</b>",
              "한국시간 · (예상 / 이전)"]  # 중요도(높음·중간)는 거르는 데만 쓰고 표시는 안 함
     if econ:
@@ -176,6 +204,12 @@ def build(mon: date, fri: date, econ: list[dict], fed: list[dict], auctions: lis
     if auctions:
         lines += ["", "🏦 미 국채 입찰 (마감)"]
         lines += [f" {_day_head(x['t'].date())} {x['t']:%H:%M} {x['name']}" for x in sorted(auctions, key=lambda x: x["t"])]
+    if cb:
+        lines += ["", "🌐 해외 중앙은행"]
+        for x in cb:
+            when = f"{x['t']:%H:%M}" if x["timed"] else "낮 (시각 미정)"
+            vals = f" ({x['cons'] or '-'} / {x['prev'] or '-'})" if (x["cons"] or x["prev"]) else ""
+            lines.append(f" {_day_head(x['t'].date())} {when} {x['name']}{vals}")
     if kr:
         lines += ["", "🇰🇷 국내"]
         lines += [f" {_day_head(x['d'])} {x['name']} · {x['note']}" for x in kr]
@@ -212,11 +246,17 @@ def compose(now: datetime) -> tuple[str, dict]:
     except Exception:
         kr = []
     try:
+        from data import cb_flash
+        days = cb_flash.meeting_days()
+        cb = cb_rows(mon, fri, days, nasdaq=lambda b, d: cb_flash.nasdaq_row(b, d, now))
+    except Exception:
+        days, cb = {}, []
+    try:
         from data.kr_calendar import bok_meetings
-        nxt = next_week_line(mon + timedelta(days=7), bok=bok_meetings(mon.year))
+        nxt = next_week_line(mon + timedelta(days=7), bok=bok_meetings(mon.year), cb=days)
     except Exception:
         nxt = None
-    return build(mon, fri, econ, fed, auc, kr, fallback=meta["source"] == "Nasdaq", next_week=nxt), meta
+    return build(mon, fri, econ, fed, auc, kr, fallback=meta["source"] == "Nasdaq", next_week=nxt, cb=cb), meta
 
 
 def watch_rollover(now: datetime | None = None) -> None:
