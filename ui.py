@@ -111,6 +111,8 @@ MOBILE_CSS = """<style>@media (max-width: 640px) {
   [class*="st-key-m2v_"] { flex-flow: row wrap !important; gap: .6rem !important; }
   [class*="st-key-m2v_"] > [data-testid="stElementContainer"] { flex: 1 1 calc(50% - .3rem) !important;
     width: calc(50% - .3rem) !important; min-width: calc(50% - .3rem) !important; }
+  /* 경제 캘린더 필터 버튼(st.pills): 기본은 가로 스크롤 한 줄 → 줄바꿈 */
+  [class*="st-key-wc_"] [data-testid="stButtonGroup"] > div { flex-wrap: wrap !important; }
 }</style>"""  # 방향이 없는 값(비중 등) — 파랑은 하락으로 읽히므로 쓰지 않음
 COLOR_VARS_CSS = (f"<style>:root {{ --up:{UP_COLOR}; --down:{DOWN_COLOR}; --up-soft:{UP_SOFT}; --down-soft:{DOWN_SOFT}; "
                   f"--up-bg:{UP_BG}; --down-bg:{DOWN_BG}; }}</style>")
@@ -1547,3 +1549,74 @@ def how_to_read(*lines: str, where=None, label: str = "ⓘ 읽는 법") -> None:
     """화면에는 기준 시각·상태만 남기고 반복되는 설명은 여기로. lines: 한 줄씩 (markdown, 물결은 \\~로)."""
     with (where or st).popover(label):
         st.markdown("\n".join(f"- {x}" for x in lines if x))
+
+
+# ── 🗓️ 경제 캘린더 달력 (매크로 화면) ─────────────────────
+_WC_CSS = """<style>
+.wc-grid { display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:.5rem; align-items:start; }
+.wc-day { border:1px solid rgba(128,128,128,.28); border-radius:.5rem; padding:.45rem .5rem .3rem; min-height:4rem; }
+.wc-day.today { border:2px solid #3987e5; }
+.wc-head { font-weight:700; font-size:.9rem; margin-bottom:.3rem; display:flex; justify-content:space-between; }
+.wc-head .badge { font-size:.7rem; font-weight:600; color:#3987e5; }
+.wc-ev { padding:.28rem 0; border-top:1px solid rgba(128,128,128,.14); font-size:.8rem; line-height:1.3; }
+.wc-ev:first-of-type { border-top:none; }
+.wc-ev.past .wc-l1 { opacity:.55; }
+.wc-t { font-variant-numeric:tabular-nums; opacity:.75; margin-right:.2rem; }
+.wc-name { font-weight:600; }
+.wc-l2 { font-size:.74rem; opacity:.8; margin-top:.08rem; font-variant-numeric:tabular-nums; }
+.wc-l2 .act { font-weight:700; opacity:1; }
+.wc-empty { font-size:.78rem; opacity:.5; padding:.2rem 0; }
+@media (max-width: 900px) { .wc-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .wc-grid { grid-template-columns:1fr; } .wc-ev { font-size:.85rem; } }
+</style>"""
+
+
+def calendar_html(view: pd.DataFrame, now: pd.Timestamp) -> str:
+    """달력 HTML: 월~금 다섯 칸(한국 날짜), 토요일 일정은 금요일 칸에·일요일 일정은 월요일 칸에 '토'·'일'을 붙여 넣음.
+    view 열: 일시(KST)(Timestamp), 나라('🇺🇸 미국'), 중요도('🔴 높음'), 지표, 실제, 예상, 이전 (값 없으면 None/'-')."""
+    import html as _h
+    from data.consensus import parse_value
+    if view.empty:
+        return ""
+    times = view["일시(KST)"]
+    from datetime import timedelta as _td
+    first = min(times).date()
+    mon = first - _td(days=first.weekday()) if first.weekday() < 5 else first + _td(days=7 - first.weekday())
+    days = [mon + _td(days=k) for k in range(5)]
+    cells = {d: [] for d in days}
+    blank = lambda v: v is None or (isinstance(v, float) and pd.isna(v)) or str(v).strip() in ("", "-")
+    for _, r in view.sort_values("일시(KST)").iterrows():
+        t = r["일시(KST)"]
+        d, tag = t.date(), ""
+        if d.weekday() == 5:
+            d, tag = d - _td(days=1), "토 "
+        elif d.weekday() == 6:
+            d, tag = d + _td(days=1), "일 "
+        if d not in cells:
+            continue
+        a, c, p = (None if blank(r.get(k)) else str(r[k]) for k in ("실제", "예상", "이전"))
+        parts = []
+        if a:
+            av, cv = parse_value(a), parse_value(c)
+            color = UP_COLOR if av is not None and cv is not None and av > cv else \
+                DOWN_COLOR if av is not None and cv is not None and av < cv else "inherit"
+            parts.append(f'<span class="act" style="color:{color}">{_h.escape(a)}</span>')
+        if c:
+            parts.append(f"예 {_h.escape(c)}")
+        if p:
+            parts.append(f"전 {_h.escape(p)}")
+        flag, imp = str(r["나라"]).split()[0], str(r["중요도"]).split()[0]
+        past = t <= now
+        cells[d].append(
+            f'<div class="wc-ev{" past" if past else ""}"><div class="wc-l1">{"✅ " if past else ""}'
+            f'<span class="wc-t">{tag}{t:%H:%M}</span>{flag}{imp} <span class="wc-name">{_h.escape(str(r["지표"]))}</span></div>'
+            + (f'<div class="wc-l2">{" · ".join(parts)}</div>' if parts else "") + "</div>")
+    today = now.date()
+    out = []
+    for d in days:
+        is_today = d == today
+        head = (f'<div class="wc-head"><span>{d:%m/%d}({"월화수목금토일"[d.weekday()]})</span>'
+                + ('<span class="badge">오늘</span>' if is_today else "") + "</div>")
+        body = "".join(cells[d]) or '<div class="wc-empty">일정 없음</div>'
+        out.append(f'<div class="wc-day{" today" if is_today else ""}">{head}{body}</div>')
+    return _WC_CSS + '<div class="wc-grid">' + "".join(out) + "</div>"

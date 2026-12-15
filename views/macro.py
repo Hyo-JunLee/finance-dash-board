@@ -8,7 +8,7 @@ from data import macro as m
 import config
 from data.econ_calendar import get_macro_releases, refresh_bucket
 from data.surprise import get_surprises
-from ui import (DOWN_COLOR, RELEASE_CSS, UP_COLOR, how_to_read, bar_chart, curve_chart, fedwatch_html, kpi, line_chart, regime_chart, release_board,
+from ui import (DOWN_COLOR, RELEASE_CSS, UP_COLOR, calendar_html, how_to_read, bar_chart, curve_chart, fedwatch_html, kpi, line_chart, regime_chart, release_board,
                 render_release_insights, show_chart)
 
 PERIODS = {"1년": 1, "3년": 3, "5년": 5, "10년": 10}
@@ -453,6 +453,10 @@ def _world_calendar() -> None:
         except Exception:
             pass
     now = pd.Timestamp.now(tz="Asia/Seoul")
+    mode = st.segmented_control("보기", ["달력", "표"], default="달력", key="wc_mode", label_visibility="collapsed") or "달력"
+    if mode == "달력":
+        cal_view = view.assign(실제=view["_key"].map(actuals))
+        st.html(calendar_html(cal_view, now))
     view.insert(0, "", view["일시(KST)"].map(lambda t: "✅" if t <= now else ""))
     view.insert(view.columns.get_loc("예상"), "실제", view["_key"].map(actuals))
     view[["실제", "예상", "이전"]] = view[["실제", "예상", "이전"]].fillna("-")
@@ -469,8 +473,16 @@ def _world_calendar() -> None:
                 styles.at[i, "실제"] = f"color: {color}; font-weight: 600"
         return styles
 
+    if mode == "표":
+        _calendar_table(view, _actual_style)
+    fetched = ff_fetched_at()
+    st.caption(f"{len(view)}개 일정 · 일정 수신 {fetched:%m/%d %H:%M} · 이번 주만" if fetched else f"{len(view)}개 일정 · 이번 주만")
+    _calendar_help()
+
+
+def _calendar_table(view: pd.DataFrame, style) -> None:
     st.dataframe(
-        view.style.apply(_actual_style, axis=None), hide_index=True, width="stretch",
+        view.style.apply(style, axis=None), hide_index=True, width="stretch",
         height=38 + 35 * min(len(view), 20),
         column_config={
             "": st.column_config.TextColumn(width=28, help="✅ 발표 완료"),
@@ -483,9 +495,12 @@ def _world_calendar() -> None:
             "이전": st.column_config.TextColumn(width=58),
         },
     )
-    fetched = ff_fetched_at()
-    st.caption(f"{len(view)}개 일정 · 일정 수신 {fetched:%m/%d %H:%M} · 이번 주만" if fetched else f"{len(view)}개 일정 · 이번 주만")
+
+
+def _calendar_help() -> None:
     how_to_read(
+        "달력: 한국 날짜 월~금 · 토요일 새벽(미국 금요일) 일정은 금요일 칸에 '토', 일요일 일정은 월요일 칸에 '일'을 붙여 표시 · "
+        "✅ 발표 완료 · 실제가 예상보다 높으면 빨강, 낮으면 파랑 · 예 = 예상, 전 = 이전 · 정렬이 필요하면 '표'",
         "일정·중요도·예상·이전: ForexFactory 이번 주 일정 (무료 파일엔 다음 주가 없음) · 중요도 = 발표 때 그 통화가 얼마나 움직일지에 대한 ForexFactory 평가",
         "🇰🇷 국내(금통위·수출입동향)는 ForexFactory에 없어 한은·산업부 일정으로 따로 붙임 (금통위 🔴, 수출입동향 🟠, 시각은 통상 발표 시각)",
         "실제: 미국은 데일리 브리핑 일정표와 같음 (BLS·BEA 직접 + Nasdaq), 그 밖은 Nasdaq 전 세계 일정에서 같은 나라·같은 시각 항목을 "
