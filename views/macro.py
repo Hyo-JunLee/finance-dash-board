@@ -8,7 +8,7 @@ from data import macro as m
 import config
 from data.econ_calendar import get_macro_releases, refresh_bucket
 from data.surprise import get_surprises
-from ui import (DOWN_COLOR, RELEASE_CSS, UP_COLOR, calendar_html, how_to_read, bar_chart, curve_chart, fedwatch_html, kpi, line_chart, regime_chart, release_board,
+from ui import (DOWN_COLOR, RELEASE_CSS, UP_COLOR, calendar_html, how_to_read, bar_chart, curve_chart, fedwatch_html, kpi, line_chart, release_board,
                 render_release_insights, show_chart)
 
 PERIODS = {"1년": 1, "3년": 3, "5년": 5, "10년": 10}
@@ -18,7 +18,6 @@ head_l.title("매크로 (미국)")
 head_l.caption(f"조회 시각 {datetime.now():%Y-%m-%d %H:%M}")
 how_to_read(
     "**출처**: 경제지표 = FRED (발표 당일 반영, 15분 캐시) · 금리·기대인플레 = 재무부 종가 + CNBC 실시간 · 변동성·달러 = Yahoo",
-    "**경기 국면**: 규칙 기반 판단 (AI 아님) · 매달 갱신 (CFNAI는 약 3주 늦게, PCE는 다음 달 말 발표)",
     "**상회 빨강 / 하회 파랑**은 방향만 뜻하며 좋고 나쁨이 아님 (예: 실업률·물가 상회는 보통 부정적)",
     where=head_l)
 years = PERIODS[head_r.segmented_control("차트 기간", list(PERIODS), default="3년") or "3년"]
@@ -57,33 +56,6 @@ def _releases(group: str, note: str, df) -> None:
 
 with st.spinner("FRED 지표 불러오는 중... (첫 로딩은 최대 30초)"):
     m.warmup()
-
-def _regime() -> None:
-    """맨 위 매크로 국면: 성장(CFNAI 3개월 평균) × 물가(근원 PCE 3개월 연율 − 2%) 사분면과 최근 12개월 궤적."""
-    from data.macro_regime import QUADRANTS, quadrant, regime_history
-    try:
-        h = regime_history(12)
-    except Exception as e:
-        st.caption(f"국면 판단 데이터를 불러오지 못했습니다: {str(e)[:80]}")
-        return
-    g, i = h["성장"].iloc[-1], h["물가"].iloc[-1]
-    name, desc = quadrant(g, i)
-    edge = abs(g) < 0.1  # 성장 축이 0 근처면 한 달 사이에 국면 이름이 쉽게 뒤집힘
-    with st.container(border=True):
-        l, r = st.columns([3, 2], gap="large")
-        with l:
-            show_chart(regime_chart(h))
-        with r:
-            st.markdown(f"**🧭 매크로 국면 · {h.index[-1]:%Y년 %m월}**")
-            st.markdown(f"### {name}" + (" (경계 근처)" if edge else ""))
-            st.markdown(desc)
-            prev = h.iloc[-4] if len(h) >= 4 else h.iloc[0]
-            st.markdown(f"- 성장: 시카고 연은 활동지수 3개월 평균 **{g:+.2f}** (3개월 전 {prev['성장']:+.2f}, 0 = 추세 성장)\n"
-                        f"- 물가: 근원 PCE 3개월 연율 **{i + 2:.1f}%** (목표 대비 {i:+.1f}%p, 3개월 전 {prev['물가'] + 2:.1f}%)\n"
-                        f"- 최근 12개월: " + " · ".join(f"{k} {v}개월" for k, v in h["국면"].value_counts().items()))
-            if edge:
-                st.caption("성장 축이 0(추세 성장) 바로 옆이라 다음 달 지표에 따라 국면 이름이 바뀌기 쉬움")
-
 
 def _path_change(today) -> None:
     """📈 시장 금리 경로의 변화: 오늘·1주 전·1개월 전 경로 비교 + 고정 회의 3개의 일별 이력."""
@@ -514,7 +486,6 @@ def _calendar_help() -> None:
 def _body() -> None:
     from data.release_insight import load as load_insights
     render_release_insights(load_insights())
-    _regime()
     tabs = st.tabs(["🗓️ 경제 캘린더", "🏛️ 통화정책", "🔥 물가", "👷 고용", "🏭 성장·소비", "🌡️ 금융 여건", "💱 달러·원자재", "🎯 서프라이즈"])
 
     with tabs[0]:
