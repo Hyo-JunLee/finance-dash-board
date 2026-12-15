@@ -1562,7 +1562,9 @@ _WC_CSS = """<style>
 .wc-ev:first-of-type { border-top:none; }
 .wc-ev.past .wc-l1 { opacity:.55; }
 .wc-t { font-variant-numeric:tabular-nums; opacity:.75; margin-right:.2rem; }
-.wc-name { font-weight:600; }
+.wc-name { font-weight:500; }
+.wc-ev.hi .wc-name { font-weight:700; }
+.wc-ev.lo .wc-name { font-weight:400; opacity:.75; }
 .wc-l2 { font-size:.74rem; opacity:.8; margin-top:.08rem; font-variant-numeric:tabular-nums; }
 .wc-l2 .act { font-weight:700; opacity:1; }
 .wc-empty { font-size:.78rem; opacity:.5; padding:.2rem 0; }
@@ -1605,11 +1607,12 @@ def calendar_html(view: pd.DataFrame, now: pd.Timestamp) -> str:
             parts.append(f"예 {_h.escape(c)}")
         if p:
             parts.append(f"전 {_h.escape(p)}")
-        flag, imp = str(r["나라"]).split()[0], str(r["중요도"]).split()[0]
+        flag, imp = str(r["나라"]).split()[0], str(r["중요도"])
+        lvl = " hi" if "높음" in imp else " lo" if "낮음" in imp else ""  # 중요도는 이모티콘 대신 글자 굵기로
         past = t <= now
         cells[d].append(
-            f'<div class="wc-ev{" past" if past else ""}"><div class="wc-l1">{"✅ " if past else ""}'
-            f'<span class="wc-t">{tag}{t:%H:%M}</span>{flag}{imp} <span class="wc-name">{_h.escape(str(r["지표"]))}</span></div>'
+            f'<div class="wc-ev{lvl}{" past" if past else ""}"><div class="wc-l1">{"✅ " if past else ""}'
+            f'<span class="wc-t">{tag}{t:%H:%M}</span>{flag} <span class="wc-name">{_h.escape(str(r["지표"]))}</span></div>'
             + (f'<div class="wc-l2">{" · ".join(parts)}</div>' if parts else "") + "</div>")
     today = now.date()
     out = []

@@ -27,3 +27,29 @@ def test_kr_rows():
 def test_policy_statement_gets_bank():
     assert w._name("JPY", "Monetary Policy Statement") == "BOJ 통화정책 성명"
     assert w._name("EUR", "Monetary Policy Statement") == "ECB 통화정책 성명"
+
+
+def test_kr_name():
+    assert w.kr_name("GDP Growth Rate YoY Adv") == ("GDP (전년비, 속보)", "High")
+    assert w.kr_name("Core Inflation Rate YoY") == ("근원 CPI (전년비)", "Medium")
+    assert w.kr_name("Export Price Index") == ("수출물가지수", "Low")
+    assert w.kr_name("Interest Rate Decision") == (None, None)  # 금통위 행과 겹침
+    assert w.kr_name("Something New") == ("Something New", "Low")
+
+
+def test_kr_nasdaq_rows():
+    days = {date(2026, 12, 14): [{"gmt": "19:00", "country": "South Korea", "eventName": "Exports", "actual": "10%",
+                                  "consensus": "", "previous": "9%"},
+                                 {"gmt": "19:00", "country": "Japan", "eventName": "Exports", "actual": "1%"}],
+            date(2026, 12, 15): [{"gmt": "18:00", "country": "South Korea", "eventName": "Unemployment Rate",
+                                  "actual": "&nbsp;", "consensus": None, "previous": "2.5%"},
+                                 {"gmt": "Tentative", "country": "South Korea", "eventName": "X"}],
+            date(2026, 12, 21): [{"gmt": "10:00", "country": "South Korea", "eventName": "CPI"}]}  # 다음 주 → 제외
+    rows = w.kr_nasdaq_rows(date(2026, 12, 14), fetch=lambda d: days.get(d, []))
+    assert [(r["일시(KST)"].strftime("%m/%d %H:%M"), r["지표"], r["_impact"], r["_act"], r["예상"]) for r in rows] == [
+        ("12/15 09:00", "수출", "Medium", "10%", None), ("12/16 08:00", "실업률", "Medium", None, None)]
+    assert all(r["나라"] == w.COUNTRY["KRW"] for r in rows)
+
+
+def test_skip_countries():
+    assert not {"CAD", "NZD", "CHF"} & set(w.COUNTRY)
