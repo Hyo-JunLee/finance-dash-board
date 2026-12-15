@@ -41,7 +41,7 @@ def fetch_day(release_day: date) -> list[dict]:
     now = datetime.now(ZoneInfo("America/New_York"))
     from data import adp, bea, bls, census, fed_rate, ism, umich  # PCE·GDP는 BEA, 소매판매는 Census, ISM PMI는 ISM 보도자료, 미시간대는 홈페이지, 기준금리는 연준 성명서
     for fill in (bls.fill_nasdaq_rows, bea.fill_nasdaq_rows, census.fill_nasdaq_rows, ism.fill_nasdaq_rows,
-                 adp.fill_nasdaq_rows, umich.fill_nasdaq_rows, fed_rate.fill_nasdaq_rows):
+                 adp.fill_nasdaq_rows, adp.fill_weekly_rows, umich.fill_nasdaq_rows, fed_rate.fill_nasdaq_rows):
         try:
             rows = fill(release_day, rows, now)
         except Exception:

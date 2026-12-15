@@ -87,3 +87,63 @@ def fill_nasdaq_rows(release_day: date, rows: list[dict], now: datetime, fetch=N
         for x, _ in todo:
             x["actual"], x["source"] = vals[key], "ADP"
     return rows
+
+
+# ── 주간 'NER Pulse' (화요일 08:15 ET): 최근 4주 평균 주당 증감 ─────────────
+# 자료실 목록(workforce-data-releases) 요약에 본문 첫 문장이 그대로 나옴 (2026-12-15 확인)
+#   "ROSELAND, N.J. – December 8, 2026 – For the four weeks ending November 21, 2026,
+#    U.S. private employers added an average of 9,000 jobs per week, according to the NER Pulse, …"
+# Nasdaq 'ADP Employment Change Weekly'와 같은 표기('9.00K')로 맞춤. 발표일(날짜 줄)로 이번 주 값인지 확인.
+WEEKLY_PAGE = "https://mediacenter.adp.com/workforce-data-releases"
+WEEKLY_STORE = config.CACHE_DIR / "adp_weekly_actuals.json"
+WEEKLY_NAME = "adp employment change weekly"
+_WEEKLY = re.compile(r"(" + "|".join(_MONTHS) + r") (\d{1,2}), (\d{4})\s*[–—-]\s*For the four weeks ending [^,]+, \d{4},"
+                     r"\s*U\.S\. private employers (added|lost|shed|cut) an average of ([\d,]+) jobs per week")
+
+
+def parse_weekly(page: str) -> dict[str, str]:
+    """자료실 HTML → {'2026-12-08': '9.00K', …} (발표일 → Nasdaq 표기)."""
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(page)))
+    out = {}
+    for mon, d, y, verb, num in _WEEKLY.findall(text):
+        k = int(num.replace(",", "")) / 1000 * (1 if verb == "added" else -1)
+        out.setdefault(date(int(y), _MONTHS[mon], int(d)).isoformat(), f"{k:.2f}K")
+    return out
+
+
+def fill_weekly_rows(release_day: date, rows: list[dict], now: datetime, fetch=None) -> list[dict]:
+    """Nasdaq 'ADP Employment Change Weekly'를 한 줄로 줄이고(12/8처럼 08:14·08:15 두 줄이 오기도 함 → 마지막 시각만),
+    비어 있으면 ADP 자료실 값으로 채운다 ("source": "ADP")."""
+    from data.consensus import parse_value
+    weekly = [x for x in rows if (x.get("eventName") or "").strip().lower() == WEEKLY_NAME
+              and ":" in (x.get("gmt") or "")]
+    if not weekly:
+        return rows
+    keep = max(weekly, key=lambda x: x["gmt"].strip())
+    rows = [x for x in rows if x is keep or x not in weekly]
+    if parse_value(keep.get("actual")) is not None:
+        return rows
+    h, mi = map(int, keep["gmt"].strip().split(":"))
+    t = datetime(release_day.year, release_day.month, release_day.day, h, mi, tzinfo=NY)
+    key = release_day.isoformat()
+    try:
+        store = json.loads(WEEKLY_STORE.read_text())
+    except Exception:
+        store = {}
+    vals = store.setdefault("values", {})
+    if key not in vals and t <= now <= t + WINDOW and time.time() - store.get("last_query", 0) >= 60:
+        store["last_query"] = time.time()
+        try:
+            page = fetch() if fetch else requests.get(WEEKLY_PAGE, headers=_H, timeout=20).content.decode("utf-8", "ignore")
+            got = parse_weekly(page).get(key)
+            if got:
+                vals[key] = got
+                store.setdefault("got_after_sec", {})[key] = round((now - t).total_seconds())
+            else:
+                store.setdefault("not_yet", {})[key] = round((now - t).total_seconds())
+        except Exception as e:
+            store["last_error"] = str(e)[:200]
+        WEEKLY_STORE.write_text(json.dumps(store, ensure_ascii=False))
+    if key in vals:
+        keep["actual"], keep["source"] = vals[key], "ADP"
+    return rows

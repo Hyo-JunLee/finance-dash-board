@@ -1,0 +1,68 @@
+"""🏦 ECB·BOJ·한은 금리 결정 속보: 원 발표처 문장 파싱, 결정 창, 한 번만 보내기."""
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+from data import cb_flash as cb
+
+KST = ZoneInfo("Asia/Seoul")
+DAYS = {"ECB": {date(2026, 12, 17)}, "BOJ": {date(2026, 12, 18)}, "BOK": {date(2027, 1, 15)}}
+
+
+def test_parse_ecb_hold_and_hike():
+    hold = ("<p>The interest rates on the deposit facility, the main refinancing operations and the marginal lending "
+            "facility will remain unchanged at 2.50%, 2.65% and 2.90% respectively.</p>")
+    hike = ("Accordingly, the interest rates on the deposit facility, the main refinancing operations and the marginal "
+            "lending facility will be increased to 2.25%, 2.40% and 2.65% respectively, with effect from 17 June 2026.")
+    assert cb.parse_ecb(hold) == {"rate": 2.5, "mro": 2.65, "mlf": 2.9, "dir": 0}
+    assert cb.parse_ecb(hike)["dir"] == 1 and cb.parse_ecb(hike)["rate"] == 2.25
+    assert cb.parse_ecb("<p>no decision</p>") is None
+
+
+def test_parse_boj_skips_dissent():
+    text = ("decided to set the following guideline:\nThe Bank will encourage the uncollateralized overnight call rate to remain at around 1.25\n"
+            "percent.\n[Note] He proposed ... the Bank would encourage the uncollateralized overnight call rate to remain at around 1.5 percent.")
+    assert cb.parse_boj(text) == {"rate": 1.25}
+
+
+def test_parse_bok_hike_and_hold():
+    hike = "금융통화위원회는 다음 통화정책방향 결정시까지 한국은행 기준금리를 현재의 3.00% 수준에서 3.25% 로 상향 조정하여 통화정책을 운용하기로 하였다 ."
+    hold = "금융통화위원회는 다음 통화정책방향 결정시까지 한국은행 기준금리를 현재의 3.00% 수준에서 유지하여 통화정책을 운용하기로 하였다 ."
+    assert cb.parse_bok(hike) == {"rate": 3.25, "prev": 3.0, "dir": 1}
+    assert cb.parse_bok(hold) == {"rate": 3.0, "prev": 3.0, "dir": 0}
+
+
+def test_due_windows():
+    at = lambda s: datetime.fromisoformat(s).replace(tzinfo=KST)
+    assert cb.due(at("2026-12-17 22:20"), DAYS) == [("ECB", date(2026, 12, 17))]   # 14:20 프랑크푸르트
+    assert cb.due(at("2026-12-17 22:10"), DAYS) == []                              # 발표 전
+    assert cb.due(at("2026-12-18 12:30"), DAYS) == [("BOJ", date(2026, 12, 18))]   # 12:30 도쿄
+    assert cb.due(at("2027-01-15 10:01"), DAYS) == [("BOK", date(2027, 1, 15))]
+    assert cb.due(at("2027-01-16 10:01"), DAYS) == []                              # 회의일 아님
+
+
+def test_line_formats():
+    ecb = cb.line("ECB", {"rate": 2.75, "mro": 2.9, "mlf": 3.15, "dir": 1}, {"consensus": 2.75, "previous": 2.5})
+    assert ecb.startswith("• ECB 예금금리 2.75% (25bp 인상) (예상 2.75%) = 부합 [ECB]") and "MRO) 2.90%" in ecb
+    assert cb.line("BOJ", {"rate": 1.25}, {}) == "• BOJ 정책금리 1.25% [BOJ]"
+    assert cb.line("BOK", {"rate": 3.25, "prev": 3.0, "dir": 1}, {}) == "• 한은 기준금리 3.25% (25bp 인상) [한은]"
+
+
+def test_check_sends_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(cb, "STATE", tmp_path / "s.json")
+    now = datetime(2026, 12, 18, 12, 40, tzinfo=KST)
+    sent, calls = [], {"n": 0}
+
+    def boj(day):
+        calls["n"] += 1
+        return {"rate": 1.5}
+    kw = dict(send=sent.append, fetch={"BOJ": boj}, days=DAYS, nasdaq=lambda b, d: {"consensus": 1.5, "previous": 1.25})
+    assert len(cb.check(now, **kw)) == 1 and "BOJ 정책금리 1.50% (25bp 인상) (예상 1.50%) = 부합" in sent[0]
+    assert cb.check(now, **kw) == [] and calls["n"] == 1                           # 이미 보냄 → 조회도 안 함
+
+
+def test_check_waits_until_published(tmp_path, monkeypatch):
+    monkeypatch.setattr(cb, "STATE", tmp_path / "s.json")
+    now = datetime(2026, 12, 17, 22, 16, tzinfo=KST)
+    sent = []
+    assert cb.check(now, send=sent.append, fetch={"ECB": lambda d: None}, days=DAYS, nasdaq=lambda b, d: {}) == []
+    assert sent == []

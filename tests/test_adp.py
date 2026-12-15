@@ -35,3 +35,28 @@ def test_no_fill_before_release_or_wrong_month(tmp_path, monkeypatch):
     # 1월 발표인데 페이지가 아직 11월 기사뿐 → 12월 값이 없으니 채우지 않음
     old = adp.fill_nasdaq_rows(date(2027, 1, 6), _rows(), datetime(2027, 1, 6, 8, 16, tzinfo=NY), fetch=lambda: PAGE)
     assert "source" not in old[0]
+
+
+def test_weekly_parse_and_fill():
+    from datetime import date, datetime
+    from zoneinfo import ZoneInfo
+    from data import adp
+    page = ('<div>ROSELAND, N.J. &ndash; December 8, 2026 &ndash; For the four weeks ending November 21, 2026, '
+            'U.S. private employers added an average of 9,000 jobs per week, according to the NER Pulse</div>'
+            '<div>For the four weeks ending October 31, 2026, U.S. private employers added an average of 23,750 jobs</div>'
+            '<div>N.J. – November 24, 2026 – For the four weeks ending November 7, 2026, U.S. private employers lost '
+            'an average of 1,250 jobs per week</div>')
+    assert adp.parse_weekly(page) == {"2026-12-08": "9.00K", "2026-11-24": "-1.25K"}
+    rows = [{"gmt": "08:14", "eventName": "ADP Employment Change Weekly", "actual": "16.50K"},
+            {"gmt": "08:15", "eventName": "ADP Employment Change Weekly", "actual": "&nbsp;"},
+            {"gmt": "08:30", "eventName": "CPI", "actual": "0.3%"}]
+    store = adp.WEEKLY_STORE
+    try:
+        adp.WEEKLY_STORE = store.parent / "adp_weekly_test.json"
+        out = adp.fill_weekly_rows(date(2026, 12, 8), rows, datetime(2026, 12, 8, 8, 16, tzinfo=ZoneInfo("America/New_York")),
+                                   fetch=lambda: page)
+    finally:
+        adp.WEEKLY_STORE.unlink(missing_ok=True)
+        adp.WEEKLY_STORE = store
+    weekly = [r for r in out if "Weekly" in r["eventName"]]
+    assert len(weekly) == 1 and weekly[0]["gmt"] == "08:15" and weekly[0]["actual"] == "9.00K" and len(out) == 2

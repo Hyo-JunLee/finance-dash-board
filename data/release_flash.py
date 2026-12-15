@@ -1,7 +1,7 @@
 """⚡ 발표 속보: 중요 지표 실제치가 나오면 AI 없이 숫자만 바로 텔레그램(개인 + 내 채널)으로 보낸다.
 
 - 대상: 🧠 발표 해석과 같은 중요 지표(data/release_insight.TRIGGERS) — CPI·PCE·고용·실업률·GDP·소매판매·PPI·JOLTS·ISM
-  + 시간당 임금(전월비·전년비) · ADP 민간 고용 · S&P PMI (제조업·서비스업·종합)
+  + 시간당 임금(전월비·전년비) · ADP 민간 고용(월간·주간) · S&P PMI (제조업·서비스업·종합)
 - 실제치: Nasdaq 캘린더 + 원 발표처 직접(BLS·BEA·Census·ISM·ADP, data/consensus.fetch_day)
 - 같은 행은 한 번만 (.cache/release_flash_state.json). 같은 시각 지표가 따로 나오면(ISM만 늦게 등) 나온 것부터 보냄
 - 발표 후 STALE(60분)이 지난 행은 보내지 않음 (맥이 잠들었다 깬 뒤 옛 속보가 몰려가지 않게)
@@ -26,13 +26,15 @@ NAME_KO = {
     "ism manufacturing pmi": "ISM 제조업 PMI", "ism non-manufacturing pmi": "ISM 서비스업 PMI",
     "ism services pmi": "ISM 서비스업 PMI",
     "average hourly earnings": "시간당 임금 (전월비)", "average hourly earnings (yoy)": "시간당 임금 (전년비)",
-    "adp nonfarm employment change": "ADP 민간 고용", "s&p global services pmi": "S&P 서비스업 PMI",
+    "adp nonfarm employment change": "ADP 민간 고용", "adp employment change weekly": "ADP 주간 고용 (4주 평균)",
+    "s&p global services pmi": "S&P 서비스업 PMI",
     "s&p global manufacturing pmi": "S&P 제조업 PMI", "s&p global composite pmi": "S&P 종합 PMI",
     "michigan consumer sentiment": "미시간대 소비자심리", "michigan 1-year inflation expectations": "미시간대 1년 기대인플레",
     "michigan 5-year inflation expectations": "미시간대 5년 기대인플레",
 }
 # 🧠 해석 대상(TRIGGERS) 외에 속보에만 더하는 지표: 고용 보고서의 임금, ADP 민간 고용(08:15 ET), S&P PMI 제조업·서비스업·종합(09:45 ET)
 EXTRA = {"average hourly earnings", "average hourly earnings (yoy)", "adp nonfarm employment change",
+         "adp employment change weekly",  # ADP 주간 NER Pulse (화 08:15 ET, 4주 평균 주당 증감, 자료실에서 직접)
          "s&p global services pmi", "s&p global manufacturing pmi", "s&p global composite pmi",
          # 미시간대 소비자심리·기대인플레 (10:00 ET, 월 2회 예비·확정) — 속보만, AI 해석 없음
          "michigan consumer sentiment", "michigan 1-year inflation expectations", "michigan 5-year inflation expectations",
