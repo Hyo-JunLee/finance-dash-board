@@ -80,3 +80,15 @@ def test_cb_rows_kst_times_and_range():
     msg = w.build(date(2026, 12, 14), date(2026, 12, 18), [], [], [], [], cb=rows)
     assert "🌐 해외 중앙은행" in msg and " 12/17(목) 22:15 ECB 예금금리 (2.75% / 2.50%)" in msg
     assert " 12/18(금) 낮 (시각 미정) BOJ 정책금리" in msg
+
+
+def test_kr_data_rows_and_build():
+    t = lambda s: pd.Timestamp(s, tz="Asia/Seoul")
+    rows = [{"일시(KST)": t("2026-12-16 08:00"), "지표": "실업률", "예상": None, "이전": "2.5%", "_impact": "Medium"},
+            {"일시(KST)": t("2026-12-15 12:00"), "지표": "M2 통화량", "예상": None, "이전": "7.0%", "_impact": "Low"},
+            {"일시(KST)": t("2026-12-22 08:00"), "지표": "CPI", "예상": None, "이전": None, "_impact": "High"}]
+    krd = w.kr_data_rows(date(2026, 12, 14), date(2026, 12, 18), rows)
+    assert [(f"{x['t']:%m/%d %H:%M}", x["name"]) for x in krd] == [("12/16 08:00", "실업률")]  # 낮음·다음 주 제외
+    kr = [{"d": date(2026, 12, 17), "name": "한은 금통위 (기준금리 결정)", "note": "통상 오전 10시 전후 발표"}]
+    msg = w.build(date(2026, 12, 14), date(2026, 12, 18), [], [], [], kr, krd=krd)
+    assert "🇰🇷 국내\n 12/16(수) 08:00 실업률 (- / 2.5%)\n 12/17(목) 한은 금통위" in msg

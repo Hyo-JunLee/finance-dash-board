@@ -7,7 +7,8 @@
 - 🗣️ 연준 인사 발언: 연준 공식 일정 (fed_comms.upcoming_events)
 - 🏦 국채 입찰: 재무부 예정 입찰 (bonds.auctions, Note·Bond만) — 마감 13:00 ET
 - 🌐 해외 중앙은행: ECB·BOE·BOJ 금리 결정 (회의일은 data/cb_flash.meeting_days, 예상·이전은 Nasdaq)
-- 🇰🇷 국내: 금통위·수출입동향 (kr_calendar.upcoming)
+- 🇰🇷 국내: 금통위·수출입동향 (kr_calendar.upcoming) + Nasdaq 한국 지표 중 높음·중간 (world_calendar.kr_nasdaq_rows)
+  · 같은 날 Nasdaq에 수출 항목이 있으면 수출입동향 줄은 뺌
 - 👀 다음 주: 주요 지표 이름만 한 줄 (Nasdaq 일정 — ForexFactory엔 다음 주 일정이 없음)
 - ForexFactory 새 주 전환 시각 관찰: 주말(토·일 KST)마다 일정의 첫 날짜가 바뀐 시각을 .cache/ff_rollover.json에 기록
 """
@@ -141,6 +142,17 @@ def kr_rows(mon: date, fri: date, events: list[dict]) -> list[dict]:
     return [{"d": e["날짜"], "name": e["일정"], "note": e["비고"]} for e in events if mon <= e["날짜"] <= end]
 
 
+def kr_data_rows(mon: date, fri: date, rows: list[dict]) -> list[dict]:
+    """world_calendar.kr_nasdaq_rows → [{t(KST), name, cons, prev}] — 한국 날짜 월~토, 중요도 높음·중간."""
+    out = []
+    for r in rows:
+        t = r["일시(KST)"]
+        t = (t.tz_convert(KST) if getattr(t, "tzinfo", None) else t).to_pydatetime().replace(tzinfo=None)
+        if mon <= t.date() <= fri + timedelta(days=1) and r["_impact"] in IMPACTS:
+            out.append({"t": t, "name": r["지표"], "cons": r.get("예상") or "", "prev": r.get("이전") or ""})
+    return sorted(out, key=lambda x: x["t"])
+
+
 SHORT = {"cpi": "CPI", "core cpi": "CPI", "ppi": "PPI", "core ppi": "PPI", "pce price index": "PCE",
          "core pce price index": "PCE", "nonfarm payrolls": "고용보고서", "unemployment rate": "고용보고서",
          "gdp": "GDP", "retail sales": "소매판매", "jolts job openings": "JOLTS", "ism manufacturing pmi": "ISM 제조업",
@@ -182,7 +194,7 @@ def _day_head(d: date) -> str:
 
 
 def build(mon: date, fri: date, econ: list[dict], fed: list[dict], auctions: list[dict], kr: list[dict],
-          fallback: bool = False, next_week: str | None = None, cb: list[dict] = ()) -> str:
+          fallback: bool = False, next_week: str | None = None, cb: list[dict] = (), krd: list[dict] = ()) -> str:
     lines = [f"<b>🗓️ 이번 주 일정 · {mon:%m/%d}~{fri:%m/%d}</b>",
              "한국시간 · (예상 / 이전)"]  # 중요도(높음·중간)는 거르는 데만 쓰고 표시는 안 함
     if econ:
@@ -210,9 +222,13 @@ def build(mon: date, fri: date, econ: list[dict], fed: list[dict], auctions: lis
             when = f"{x['t']:%H:%M}" if x["timed"] else "낮 (시각 미정)"
             vals = f" ({x['cons'] or '-'} / {x['prev'] or '-'})" if (x["cons"] or x["prev"]) else ""
             lines.append(f" {_day_head(x['t'].date())} {when} {x['name']}{vals}")
-    if kr:
+    if kr or krd:
         lines += ["", "🇰🇷 국내"]
-        lines += [f" {_day_head(x['d'])} {x['name']} · {x['note']}" for x in kr]
+        items = [(datetime.combine(x["d"], time(0)), f" {_day_head(x['d'])} {x['name']} · {x['note']}") for x in kr]
+        for x in krd:
+            vals = f" ({x['cons'] or '-'} / {x['prev'] or '-'})" if (x["cons"] or x["prev"]) else ""
+            items.append((x["t"], f" {_day_head(x['t'].date())} {x['t']:%H:%M} {x['name']}{vals}"))
+        lines += [line for _, line in sorted(items, key=lambda i: i[0])]
     if next_week:
         lines += ["", f"👀 다음 주: {next_week}"]
     first, rest = lines[0], "\n".join(lines[1:])
@@ -246,6 +262,13 @@ def compose(now: datetime) -> tuple[str, dict]:
     except Exception:
         kr = []
     try:
+        from data.world_calendar import kr_nasdaq_rows
+        krd = kr_data_rows(mon, fri, kr_nasdaq_rows(mon))
+    except Exception:
+        krd = []
+    export_days = {x["t"].date() for x in krd if x["name"].startswith("수출")}
+    kr = [x for x in kr if not (x["name"].startswith("수출입동향") and x["d"] in export_days)]
+    try:
         from data import cb_flash
         days = cb_flash.meeting_days()
         cb = cb_rows(mon, fri, days, nasdaq=lambda b, d: cb_flash.nasdaq_row(b, d, now))
@@ -256,7 +279,7 @@ def compose(now: datetime) -> tuple[str, dict]:
         nxt = next_week_line(mon + timedelta(days=7), bok=bok_meetings(mon.year), cb=days)
     except Exception:
         nxt = None
-    return build(mon, fri, econ, fed, auc, kr, fallback=meta["source"] == "Nasdaq", next_week=nxt, cb=cb), meta
+    return build(mon, fri, econ, fed, auc, kr, fallback=meta["source"] == "Nasdaq", next_week=nxt, cb=cb, krd=krd), meta
 
 
 def watch_rollover(now: datetime | None = None) -> None:
