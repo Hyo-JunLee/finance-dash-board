@@ -2,6 +2,7 @@
 
 주의
 - date=D로 조회하면 미 동부 D-1일 발표분이 나온다 (하루 밀림) → fetch_day()가 보정
+- 'gmt' 칸은 서머타임 없이 늘 UTC−5 → fetch_day()가 뉴욕 현지 시각으로 바꿔 줌 (3~11월 +1시간)
 - 전월비·전년비가 같은 이름으로 온다 → 기준값과 가장 가까운 행을 고른다
 - 일부 실제치는 원 지수와도 맞지 않아(예: CPI 전년비) 실제치는 FRED를 쓰고 여기선 컨센서스 위주로 사용
 """
@@ -51,7 +52,24 @@ def fetch_day(release_day: date) -> list[dict]:
 
 
 def _fetch_day_nasdaq(release_day: date) -> list[dict]:
-    """미 동부 release_day에 발표된 미국 지표 목록 (Nasdaq 원본). 지난 날짜는 디스크에 영구 저장."""
+    """미 동부 release_day에 발표된 미국 지표 목록. 'gmt'는 실제 뉴욕 시각으로 바꿔 돌려준다
+    (Nasdaq 원본은 서머타임 없이 늘 UTC−5라 3~11월엔 1시간 이름: 8월 CPI 08:30 EDT → '07:30', 7월 FOMC 14:00 → '13:00')."""
+    return [_to_new_york(release_day, x) for x in _fetch_day_nasdaq_raw(release_day)]
+
+
+def _to_new_york(release_day: date, x: dict) -> dict:
+    """Nasdaq 행의 'gmt'(UTC−5 고정) → 뉴욕 현지 시각 'HH:MM'. 시각이 아니거나 날짜가 넘어가면 그대로."""
+    t = (x.get("gmt") or "").strip()
+    if not re.fullmatch(r"\d{1,2}:\d{2}", t):
+        return x
+    h, m = map(int, t.split(":"))
+    ny = datetime(release_day.year, release_day.month, release_day.day, h, m,
+                  tzinfo=timezone(timedelta(hours=-5))).astimezone(ZoneInfo("America/New_York"))
+    return {**x, "gmt": f"{ny:%H:%M}"} if ny.date() == release_day else x
+
+
+def _fetch_day_nasdaq_raw(release_day: date) -> list[dict]:
+    """미 동부 release_day에 발표된 미국 지표 목록 (Nasdaq 원본, 시각은 UTC−5 그대로). 지난 날짜는 디스크에 영구 저장."""
     path = DISK_DIR / f"{release_day.isoformat()}.json"
     us_today = datetime.now(ZoneInfo("America/New_York")).date()
     settled = release_day < us_today - timedelta(days=1)  # 실제치까지 확정된 날짜 (미 동부 기준)
@@ -102,7 +120,7 @@ def find_event(release_day: date, event_name: str, near: float | None) -> dict |
 
 
 def release_time_kst(release_day: date, et_time: str | None) -> datetime | None:
-    """미 동부 발표일·시각 → KST. Nasdaq의 'gmt' 필드는 이름과 달리 미 동부 시각이다."""
+    """미 동부 발표일·시각 → KST. 'gmt'는 fetch_day()가 뉴욕 현지 시각으로 바꿔 둔 값 (원본은 UTC−5 고정)."""
     if not et_time or not re.fullmatch(r"\d{1,2}:\d{2}", et_time):
         return None
     h, m = map(int, et_time.split(":"))
@@ -119,7 +137,7 @@ def _decimals(text: str | None) -> int:
 
 
 WORLD_DIR = config.CACHE_DIR / "nasdaq_world"
-EST = timezone(timedelta(hours=-5))  # Nasdaq 'gmt' 칸은 서머타임 없이 늘 UTC−5 (ECB 14:15 CET → 08:15, 8월 CPI 08:30 EDT → 07:30)
+EST = timezone(timedelta(hours=-5))  # Nasdaq 'gmt' 원본은 서머타임 없이 늘 UTC−5 (ECB 14:15 CET → 08:15, 8월 CPI 08:30 EDT → 07:30)
 
 
 def fetch_day_world(release_day: date) -> list[dict]:
