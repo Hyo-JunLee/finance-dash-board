@@ -583,7 +583,9 @@ _ISSUE_CSS = """
 
 
 def render_issues(payload: dict, per_region: int = 5) -> None:
-    """해외·국내 두 열. 이슈마다 분야 태그, 기사 수 막대(화제성), 한 줄 요약, 대표 기사 링크."""
+    """해외·국내 두 열. 이슈마다 분야 태그, 기사 수 막대(화제성), 한 줄 요약, 대표 기사 링크 3개.
+    대표 기사에서 [포토]·[표]·종목 추천 같은 잡기사(data/news_rank.is_junk)는 빼고 다음 기사로 채움 (전부 잡기사면 그대로)."""
+    from data.news_rank import is_junk
     e = html.escape
     issues = payload.get("issues", [])
     top = max((i["count"] for i in issues), default=1)
@@ -591,8 +593,9 @@ def render_issues(payload: dict, per_region: int = 5) -> None:
     for region, flag in (("해외", "🌎"), ("국내", "🇰🇷")):
         rows = []
         for it in [i for i in issues if i["region"] == region][:per_region]:
+            picked = [a for a in it["articles"] if not is_junk(a["title"])][:3] or it["articles"][:3]
             arts = "".join(f'<a href="{e(a["link"], quote=True)}" target="_blank">↗ {e(a["source"])} · {e(a["title"])}</a>'
-                           for a in it["articles"])
+                           for a in picked)
             rows.append(
                 f'<div class="is-item"><div class="is-top"><span class="is-title">{e(it["title"])}</span>'
                 f'<span class="is-tag">{e(it["category"])}</span></div>'

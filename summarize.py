@@ -283,11 +283,14 @@ def summarize_news(min_new: int = 0) -> bool:
         if not ids:
             continue
         arts = by_id.loc[ids].sort_values("time", ascending=False)
+        # 대표 기사 후보: 잡기사([포토]·[표]·종목 추천 등)는 뒤로, 화면에서 잡기사를 빼고 3개를 채울 수 있게 6개까지 저장
+        from data.news_rank import is_junk
+        arts = arts.assign(_junk=arts["title"].map(is_junk)).sort_values("_junk", kind="stable")
         issues.append({
             "region": it["region"], "title": it["title"].strip(), "summary": it["summary"].strip(),
             "category": it["category"], "count": len(ids),
             "articles": [{"title": a.title, "source": a.source, "time": a.time.strftime("%Y-%m-%d %H:%M"),
-                          "link": a.link} for a in arts.head(3).itertuples()],
+                          "link": a.link} for a in arts.head(6).itertuples()],
         })
     issues.sort(key=lambda x: x["count"], reverse=True)
     payload = {"generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "window_hours": NEWS_WINDOW_HOURS,
