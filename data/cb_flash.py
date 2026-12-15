@@ -1,8 +1,11 @@
-"""🏦 해외·국내 중앙은행 금리 결정 속보: ECB·BOJ·한은 결정을 원 발표처에서 직접 받아 바로 텔레그램(개인 + 내 채널)으로 보낸다.
+"""🏦 해외·국내 중앙은행 금리 결정 속보: ECB·BOE·BOJ·한은 결정을 원 발표처에서 직접 받아 바로 텔레그램(개인 + 내 채널)으로 보낸다.
 
 - ECB: 보도자료 'Monetary policy decisions' (14:15 프랑크푸르트) — RSS·결정 목록에서 ecb.mpYYMMDD 주소를 찾아 읽음
   "The interest rates on the deposit facility, the main refinancing operations and the marginal lending facility
    will remain unchanged at 2.50%, 2.65% and 2.90% respectively." / "... will be increased to 2.25%, 2.40% and 2.65% ..."
+- BOE: 통화정책 요약 페이지 bankofengland.co.uk/monetary-policy-summary-and-minutes/YYYY/<month>-YYYY (12:00 런던)
+  발표 전엔 같은 주소에 '(to be published at 12pm)' 자리 페이지가 있음. 발표 후 제목 "Bank rate maintained at 3.75% - …"
+  · "Bank rate increased to 4% - …" + 본문 "Published on 05 November 2026" "voted by a majority of 8–1" (2026-09·11월로 확인)
 - BOJ: 발표문 PDF boj.or.jp/en/mopo/mpmdeci/mpr_YYYY/kYYMMDDa.pdf (회의가 끝나는 대로, 보통 11:30~13:30 도쿄)
   "The Bank will encourage the uncollateralized overnight call rate to remain at around 1.25 percent."
   PDF 글자는 macOS PDFKit(scripts/pdf_text.swift)로 읽음 (2026-10·09월 발표문으로 확인)
@@ -35,6 +38,7 @@ _H = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit
 # 은행 → (시간대, 조회 시작, 끝, 한글 이름, 기준 발표 시각(지연 기록용, 없으면 None))
 WINDOWS = {
     "ECB": ("Europe/Berlin", "14:14", "15:45", "ECB", "14:15"),
+    "BOE": ("Europe/London", "11:59", "13:30", "BOE", "12:00"),
     "BOJ": ("Asia/Tokyo", "11:00", "16:00", "BOJ", None),
     "BOK": ("Asia/Seoul", "09:50", "11:30", "한은", "10:00"),
 }
@@ -42,11 +46,11 @@ WINDOWS = {
 
 # ── 회의일 ───────────────────────────────────────────
 def meeting_days() -> dict[str, set[date]]:
-    """{'ECB'·'BOJ'·'BOK': {결정일(현지)}} — 각 모듈이 디스크에 저장한 일정 (네트워크 없음)."""
-    out = {"ECB": set(), "BOJ": set(), "BOK": set()}
+    """{'ECB'·'BOE'·'BOJ'·'BOK': {결정일(현지)}} — 각 모듈이 디스크에 저장한 일정 (네트워크 없음)."""
+    out = {"ECB": set(), "BOE": set(), "BOJ": set(), "BOK": set()}
     try:
         saved = json.loads((config.CACHE_DIR / "cb_meetings.json").read_text())
-        for k in ("ECB", "BOJ"):
+        for k in ("ECB", "BOE", "BOJ"):
             out[k] = {date.fromisoformat(d) for d in saved.get(k, [])}
     except Exception:
         pass
@@ -89,6 +93,28 @@ def parse_ecb(page: str) -> dict | None:
         return None
     d = 0 if m.group(1).startswith("remain") else 1 if m.group(2) in ("increased", "raised") else -1
     return {"rate": float(m.group(3)), "mro": float(m.group(4)), "mlf": float(m.group(5)), "dir": d}
+
+
+_BOE = re.compile(r"Bank rate (maintained|increased|raised|reduced|cut|lowered|decreased) (?:at|to) (-?[\d.]+) ?%", re.I)
+_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+           "November", "December"]
+
+
+def parse_boe(page: str, day: date | None = None) -> dict | None:
+    """BOE 통화정책 요약 페이지 → {'rate', 'dir', 'vote': '8–1'|'만장일치'|None}. day가 주어지면 게시일이 같을 때만."""
+    title = re.search(r"<title>(.*?)</title>", page, re.S)
+    m = _BOE.match(html.unescape(title.group(1)).strip()) if title else None  # 발표 전 자리 페이지 제목은 'Monetary Policy Summary … (to be published at 12pm)'
+    if not m:
+        return None
+    t = _text(page)
+    if day and f"Published on {day.day:02d} {_MONTHS[day.month - 1]} {day.year}" not in t \
+            and f"Published on {day.day} {_MONTHS[day.month - 1]} {day.year}" not in t:
+        return None
+    verb = m.group(1).lower()
+    d = 0 if verb == "maintained" else 1 if verb in ("increased", "raised") else -1
+    v = re.search(r"voted (?:by a majority of (\d+\s*[–-]\s*\d+(?:\s*[–-]\s*\d+)?)|(unanimously))", t)
+    vote = (v.group(1).replace(" ", "") if v.group(1) else "만장일치") if v else None
+    return {"rate": float(m.group(2)), "dir": d, "vote": vote}
 
 
 _BOJ = re.compile(r"The Bank will encourage the uncollateralized overnight call rate to remain at around (-?[\d.]+) ?percent")
@@ -139,6 +165,12 @@ def fetch_ecb(day: date) -> dict | None:
     return None
 
 
+def fetch_boe(day: date) -> dict | None:
+    r = _get(f"https://www.bankofengland.co.uk/monetary-policy-summary-and-minutes/{day.year}/"
+             f"{_MONTHS[day.month - 1].lower()}-{day.year}")
+    return parse_boe(r.text, day) if r.ok else None
+
+
 def pdf_text(data: bytes) -> str:
     with tempfile.NamedTemporaryFile(suffix=".pdf") as f:
         f.write(data)
@@ -170,11 +202,12 @@ def fetch_bok(day: date) -> dict | None:
     return None
 
 
-FETCH = {"ECB": fetch_ecb, "BOJ": fetch_boj, "BOK": fetch_bok}
+FETCH = {"ECB": fetch_ecb, "BOE": fetch_boe, "BOJ": fetch_boj, "BOK": fetch_bok}
 
 
 # ── Nasdaq 예상·이전 (있으면) ───────────────────────────
-NASDAQ_ROW = {"ECB": ("Euro Zone", "deposit facility rate"), "BOJ": ("Japan", "boj interest rate decision"),
+NASDAQ_ROW = {"ECB": ("Euro Zone", "deposit facility rate"), "BOE": ("United Kingdom", "boe interest rate decision"),
+              "BOJ": ("Japan", "boj interest rate decision"),
               "BOK": ("Korea", "interest rate decision")}  # 나라 이름은 부분 일치 (한국 표기 미확인)
 
 
@@ -220,8 +253,10 @@ def line(bank: str, got: dict, nas: dict) -> str:
     c = nas.get("consensus")
     cons = f" (예상 {c:.2f}%)" if c is not None else ""
     verdict = "" if c is None else " ▲상회" if rate > c + 1e-9 else " ▼하회" if rate < c - 1e-9 else " = 부합"
-    label = {"ECB": "ECB 예금금리", "BOJ": "BOJ 정책금리", "BOK": "한은 기준금리"}[bank]
+    label = {"ECB": "ECB 예금금리", "BOE": "BOE 기준금리", "BOJ": "BOJ 정책금리", "BOK": "한은 기준금리"}[bank]
     out = f"• {label} {rate:.2f}%{move}{cons}{verdict} [{WINDOWS[bank][3]}]"
+    if got.get("vote"):
+        out += f"\n  표결 {got['vote']}"
     if bank == "ECB":
         out += f"\n  재융자(MRO) {got['mro']:.2f}% · 한계대출 {got['mlf']:.2f}%"
     return out

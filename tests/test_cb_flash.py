@@ -66,3 +66,24 @@ def test_check_waits_until_published(tmp_path, monkeypatch):
     sent = []
     assert cb.check(now, send=sent.append, fetch={"ECB": lambda d: None}, days=DAYS, nasdaq=lambda b, d: {}) == []
     assert sent == []
+
+
+def test_parse_boe_title_vote_and_placeholder():
+    page = ("<html><head><title>Bank rate increased to 4% - November 2026 Monetary Policy Summary and Minutes | Bank of England"
+            "</title></head><body>Published on 05 November 2026 ... the Monetary Policy Committee (MPC) voted by a majority "
+            "of 8–1 to increase Bank Rate by 0.25 percentage points, to 4%. Current Bank Rate 4%</body></html>")
+    assert cb.parse_boe(page, date(2026, 11, 5)) == {"rate": 4.0, "dir": 1, "vote": "8–1"}
+    assert cb.parse_boe(page, date(2026, 12, 17)) is None                         # 지난 회의 페이지
+    hold = page.replace("increased to 4%", "maintained at 3.75%").replace("by a majority of 8–1", "unanimously")
+    assert cb.parse_boe(hold, date(2026, 11, 5)) == {"rate": 3.75, "dir": 0, "vote": "만장일치"}
+    placeholder = ("<title>Monetary Policy Summary and minutes of the Monetary Policy Committee meeting - December 2026 "
+                   "(to be published at 12pm) | Bank of England</title> Current Bank Rate 4% Bank rate increased to 4%")
+    assert cb.parse_boe(placeholder, date(2026, 12, 17)) is None
+
+
+def test_boe_window_and_line():
+    days = {"BOE": {date(2026, 12, 17)}}
+    assert cb.due(datetime(2026, 12, 17, 21, 5, tzinfo=KST), days) == [("BOE", date(2026, 12, 17))]  # 12:05 런던
+    assert cb.due(datetime(2026, 12, 17, 20, 55, tzinfo=KST), days) == []
+    assert cb.line("BOE", {"rate": 4.0, "dir": 0, "vote": "7–2"}, {"consensus": 4.0, "previous": 4.0}) == \
+        "• BOE 기준금리 4.00% (동결) (예상 4.00%) = 부합 [BOE]\n  표결 7–2"

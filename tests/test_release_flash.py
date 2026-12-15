@@ -23,7 +23,7 @@ def test_flash_once_with_labels(tmp_path, monkeypatch):
     assert len(sent) == 1 and "8501" in sent[0] and "8501" not in posted[0]
     assert "CPI (전월비) 0.4% (예상 0.3% · 이전 0.3%) ▲상회" in sent[0]
     assert "CPI (전년비) 3.0% (예상 3.0% · 이전 2.9%) = 부합" in sent[0]
-    assert "Jobless" not in sent[0] and "실업수당" not in sent[0]          # 중요 지표 아님
+    assert "• 신규 실업수당 청구 210K (예상 215K · 이전 220K) ▼하회" in sent[0]  # 2026-12 속보 대상에 추가
     rf.check(datetime(2026, 12, 10, 8, 32, tzinfo=NY), send=sent.append)
     assert len(sent) == 1                                                   # 다시 안 보냄
 
