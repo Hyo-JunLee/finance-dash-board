@@ -183,7 +183,10 @@ def curve_chart(df, title: str | None = None, height: int = 300):
             line=dict(color=color, width=2, dash=dash), marker=dict(size=8),
             hovertemplate="%{y:.2f}%",
         )
-    return _base_layout(fig, title, "%", height, legend=True)
+    fig = _base_layout(fig, title, "%", height, legend=True)
+    # 범례는 차트 아래로: 시점이 4개면 폰에서 두 줄로 접히며 위쪽 제목을 덮음 (2026-12-15)
+    return fig.update_layout(legend=dict(orientation="h", yanchor="top", y=-0.12, xanchor="left", x=0),
+                             margin=dict(t=32 if title else 8, b=56))
 
 
 def show_chart(fig) -> None:

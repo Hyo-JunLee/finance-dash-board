@@ -746,7 +746,8 @@ with tabs[1]:
     if curves is not None and not curves.empty:
         l, r = st.columns([1, 1], gap="large")
         with l:
-            show_chart(curve_chart(curves, "미국 국채 수익률 곡선", height=320))
+            short = {c: f"{c.split(' (')[0]} {c.split(' (')[-1].rstrip(')')[3:]}" for c in curves.columns}  # '1주 전 12/07'
+            show_chart(curve_chart(curves.rename(columns=short), "미국 국채 수익률 곡선", height=340))
         with r:
             st.markdown("##### 그때와 비교")
             cmp = b.curve_compare(curves)
@@ -758,7 +759,8 @@ with tabs[1]:
                 cmp.style.format({c: "{:+.0f}" for c in ["2년(bp)", "10년(bp)"] + slope_cols})
                 .map(_slope_color, subset=slope_cols),
                 hide_index=True, width="stretch",
-                column_config={"판정": st.column_config.TextColumn(width="medium"),
+                column_config={"비교": st.column_config.TextColumn(width=110), "판정": st.column_config.TextColumn(width=96),
+                               "2년(bp)": st.column_config.Column(width=60), "10년(bp)": st.column_config.Column(width=64),
                                "10Y−2Y(bp)": st.column_config.Column(help="장단기 금리차 변화. + = 스티프닝(확대), − = 플래트닝(축소)"),
                                "10Y−3M(bp)": st.column_config.Column(help="10년 − 3개월 금리차 변화 (연준 정책금리에 가까운 단기물 기준)")})
             st.caption("지금 − 그때 (bp), 괄호 = 그때 날짜 · 판정 = 2년·10년 변화 기준 (아래 분류와 같음): 불 = 금리 하락, 베어 = 상승, "
