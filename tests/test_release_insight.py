@@ -151,3 +151,73 @@ def test_release_time_line_only_when_flash_missing(tmp_path, monkeypatch):
     head = "<b>🧠 경제 지표 발표 해석 · 12/04 22:30 KST</b>\n<b>비농업 고용 +120K</b>"
     for x in ({**ins, "flash_sent": False}, {**ins, "flash_sent": True}, ins):
         assert ri.telegram_text(x).startswith(head)
+
+
+def _quick_env(tmp_path, monkeypatch, rows, detail):
+    monkeypatch.setattr(ri, "STORE", tmp_path / "s.json")
+    monkeypatch.setattr(ri, "HISTORY", tmp_path / "h.jsonl")
+    import data.consensus as dc
+    monkeypatch.setattr(dc, "fetch_day", lambda d: rows)
+    monkeypatch.setattr(ri, "detail_reaction", lambda t, g: detail())
+    monkeypatch.setattr(ri, "flash_sent", lambda slot: True)
+    monkeypatch.setattr(ri, "market_reaction", lambda t: ["- 미 2년물: 3.500% → 3.508% (+0.8bp)"])
+    monkeypatch.setattr(ri, "fed_reaction", lambda t, after: [])
+    calls = []
+
+    def fake(facts, system=ri.SYSTEM, schema=ri.SCHEMA):
+        calls.append((facts, system))
+        if system is ri.QUICK_SYSTEM:
+            return {"headline": "근원 반등", "meaning": "유통 마진 영향이 큼.", "fed": "인하 기대를 늦추는 쪽 재료임."}, {}
+        if system is ri.MARKET_SYSTEM:
+            return {"headline": "근원 반등에도 금리 보합", "market": "2년물 소폭 상승함."}, {}
+        return {"headline": "h", "meaning": "m", "fed": "f", "market": "k"}, {}
+    monkeypatch.setattr(ri, "interpret", fake)
+    return calls
+
+
+PPI_ROWS = [{"gmt": "8:30", "eventName": "Core PPI", "actual": "0.4%", "consensus": "0.2%", "previous": "0.3%"},
+            {"gmt": "8:30", "eventName": "PPI", "actual": "-0.1%", "consensus": "-0.1%", "previous": "0.3%"}]
+
+
+def test_quick_waits_for_detail_then_market_only_after_30min(tmp_path, monkeypatch):
+    detail = {"lines": []}
+    calls = _quick_env(tmp_path, monkeypatch, PPI_ROWS, lambda: detail["lines"])
+    ny = lambda h, m: datetime(2026, 12, 15, h, m, tzinfo=ri.NY)
+    sent = []
+    assert ri.quick_check(ny(8, 31), send=sent.append) == []            # 세부 항목 아직 → 기다림
+    detail["lines"] = ["- 유통 마진(무역 서비스): +0.8% (전월 -1.3%)"]
+    posted = []
+    assert len(ri.quick_check(ny(8, 32), send=sent.append, channel=posted.append)) == 1
+    assert ri.quick_check(ny(8, 33), send=sent.append) == []            # 한 번만
+    assert len(sent) == 1 and posted == sent
+    assert sent[0].startswith("<b>🔎 PPI·근원 PPI 즉시 해석 · 12/15 22:30 KST</b>\n근원 반등\n\n")
+    assert "• 의미: 유통 마진 영향이 큼." in sent[0] and "• 연준·금리: 인하 기대" in sent[0] and "시장 반응" not in sent[0]
+    assert "시장 반응" not in calls[0][0] and "유통 마진" in calls[0][0]  # 즉시 해석 입력엔 시장 반응 칸 없음
+    assert ri.load()[0]["stage"] == "quick"
+    # 30분 뒤: 시장 반응만 해석, 의미·연준은 즉시 해석 그대로 유지
+    out = ri.check_and_run(ny(9, 5), send=sent.append)
+    assert len(out) == 1 and calls[-1][1] is ri.MARKET_SYSTEM
+    assert "즉시 해석 (발표 직후 이미 보냄)" in calls[-1][0] and "+0.8bp" in calls[-1][0]
+    ins = ri.load()[0]
+    assert ins["stage"] == "full" and ins["meaning"] == "유통 마진 영향이 큼." and ins["market"] == "2년물 소폭 상승함."
+    assert ins["headline"] == "근원 반등에도 금리 보합" and ins["quick"]["headline"] == "근원 반등"
+    assert sent[-1].startswith("<b>📈 발표 30분 시장 반응 · 12/15 22:30 KST</b>")
+    assert "• 시장 반응·다음: 2년물 소폭 상승함." in sent[-1] and "의미" not in sent[-1]
+    assert ri.check_and_run(ny(9, 15), send=sent.append) == []         # 이미 함
+
+
+def test_quick_gives_up_waiting_for_detail_and_skips_non_quick(tmp_path, monkeypatch):
+    calls = _quick_env(tmp_path, monkeypatch, PPI_ROWS, lambda: [])
+    ny = lambda h, m: datetime(2026, 12, 15, h, m, tzinfo=ri.NY)
+    assert len(ri.quick_check(ny(8, 37))) == 1                          # 6분 지나면 세부 항목 없이
+    assert ri.quick_check(ny(8, 51)) == []                              # 20분 넘으면 안 함 (이미 했기도)
+    ism = [{"gmt": "10:00", "eventName": "ISM Manufacturing PMI", "actual": "48.2", "consensus": "49", "previous": "48.7"}]
+    import data.consensus as dc
+    monkeypatch.setattr(dc, "fetch_day", lambda d: ism)
+    assert ri.quick_check(datetime(2026, 12, 15, 10, 10, tzinfo=ri.NY)) == []  # ISM은 30분 뒤 한 번에
+
+
+def test_full_telegram_text_unchanged_without_quick():
+    ins = {"when_kst": "12/10 22:30", "headline": "h", "meaning": "m", "fed": "f", "market": "k", "numbers": ["CPI 0.2%"]}
+    t = ri.telegram_text(ins)
+    assert t.startswith("<b>🧠 경제 지표 발표 해석 · 12/10 22:30 KST</b>") and "• 의미: m" in t and "• 시장 반응·다음: k" in t

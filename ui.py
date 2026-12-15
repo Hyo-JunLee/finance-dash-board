@@ -1039,6 +1039,8 @@ def _insight_html(ins: dict, top: bool = True) -> str:
     keys = list(dict.fromkeys(_EVENT_KO[e.lower()] for e in ins.get("events", []) if e.lower() in _EVENT_KO))
     rows = "".join(f'<div class="ri-row"><div class="ri-lab">{lab}</div><div>{_esc(ins.get(k, ""))}</div></div>'
                    for k, lab in SECTIONS if ins.get(k))
+    if ins.get("stage") == "quick":
+        rows += '<div class="ri-row"><div class="ri-lab">시장 반응·다음</div><div style="opacity:.6">발표 30분 뒤 덧붙음</div></div>'
     if ins.get("close"):
         rows += (f'<div class="ri-row ri-close"><div class="ri-lab">🔔 장 마감 반응</div>'
                  f'<div>{_esc(ins["close"]["text"])}</div></div>')
@@ -1064,7 +1066,8 @@ def render_release_insights(items: list[dict], previous: int = 5) -> None:
     if rest:
         with st.expander(f"지난 발표 해석 {len(rest)}개" + ("" if fresh else " (최근 7일 안 중요 지표 발표 없음)")):
             st.html(INSIGHT_CSS + "".join(_insight_html(x, top=False) + "<div style='height:.5rem'></div>" for x in rest))
-    st.caption("AI(Claude) 해석 — 숫자는 코드가 계산해 넘긴 값만 쓰도록 대조 검증 · 발표 30분 뒤 반응으로 해석, "
+    st.caption("AI(Claude) 해석 — 숫자는 코드가 계산해 넘긴 값만 쓰도록 대조 검증 · CPI·PPI·고용·PCE는 발표 직후 숫자로 "
+               "의미·연준을 먼저, 시장 반응은 30분 뒤 · 그 밖 지표는 발표 30분 뒤 반응까지 한 번에 해석, "
                "장 마감(한국 다음 날 아침) 반응을 한 줄 덧붙임 · 투자 판단의 근거가 아닌 참고용")
 
 

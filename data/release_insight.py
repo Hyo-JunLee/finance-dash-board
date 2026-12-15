@@ -5,6 +5,8 @@
 2. 발표 30분 뒤가 지나면 한 번만 실행: 숫자(실제·예상·이전, FRED 최근 추이)와
    발표 전후 30분 시장 반응(2년물·10년물 금리·달러·S&P/나스닥 선물)을 코드가 계산해 넘긴다
 3. claude -p 가 4줄(결과·의미·연준/금리 함의·시장 반응/다음 확인)로 해석 ("~음/~함" 체)
+   ※ CPI·PPI·고용·PCE는 ⚡속보 바로 뒤(flash.py, 1분마다) quick_check가 숫자·세부 항목만으로 결론·의미·연준·금리를
+     먼저 보내고(stage=quick), 30분 뒤에는 시장 반응(금리·달러·선물·FedWatch)만 해석해 같은 기록에 합침(stage=full)
 4. 응답 속 숫자가 입력에 없는 숫자면 한 번 다시 요청, 그래도 있으면 그 문장을 뺀다
 5. .cache/release_insights.json 에 저장(화면), collected/release_insights.jsonl 에 누적, 텔레그램 전송
 6. 그날 미 동부 16:20 이후 장 마감까지 반응을 계산해 한 줄 덧붙임 (🔔 장 마감 반응)
@@ -45,34 +47,82 @@ def _cnbc_intraday(symbol: str) -> pd.Series:
                   index=pd.to_datetime([b["tradeTime"] for b in bars], format="%Y%m%d%H%M%S"))
     return s.tz_localize(NY)
 
-SYSTEM = """너는 미국 매크로·채권 이코노미스트다. 방금 발표된 미국 경제지표를 투자자에게 짧게 해석해 준다.
-
-규칙
+_INTRO = "너는 미국 매크로·채권 이코노미스트다. 방금 발표된 미국 경제지표를 투자자에게 짧게 해석해 준다."
+_RULES = """규칙
 - 한국어 개조식 문체. 모든 문장은 "~음.", "~함.", "~임.", "~됨." 처럼 명사형으로 끝낸다. 경어체(~습니다, ~요) 금지.
   예: "근원 물가가 예상보다 높게 나옴." "연준의 12월 인하 기대를 낮추는 재료임." "2년물 금리가 5bp 올라 반응함."
 - 숫자는 입력에 있는 숫자만 쓴다. 새 숫자를 계산하거나 지어내지 않는다(반올림 표기는 입력 그대로).
 - 좋고 나쁨이 아니라 '물가·고용·성장 추세에 어떤 신호인지'와 '연준 정책·금리에 어떤 방향인지'를 말한다.
-- 시장 반응이 숫자의 직관과 반대면(예: 예상보다 높은 물가에 금리 하락) 그 점을 짚는다. 단정하지 말고 "~로 해석됨" 정도로.
 - 각 항목은 2~3문장 이내, 군더더기 없이.
 - 발표 숫자(실제치·예상·이전)는 바로 앞 '발표 속보' 메시지에 이미 있으므로 그대로 다시 나열하지 않는다.
   추세를 말할 때만 필요한 숫자를 쓴다.
 - 날짜·기간은 "10월", "최근 두 달"처럼 쓴다 ("26.10" 같은 표기 금지).
-- "~을 점검할 필요가 있음", "~에 주목할 필요가 있음" 같은 정해진 마무리 문장을 쓰지 않는다. 다음에 볼 것은 이름만 짧게.
+- "~을 점검할 필요가 있음", "~에 주목할 필요가 있음" 같은 정해진 마무리 문장을 쓰지 않는다. 다음에 볼 것은 이름만 짧게."""
+_CONTRA = """- 시장 반응이 숫자의 직관과 반대면(예: 예상보다 높은 물가에 금리 하락) 그 점을 짚는다. 단정하지 말고 "~로 해석됨" 정도로."""
+_MEANING = """- meaning: 의미 — 추세(최근 몇 달 흐름, 근원 vs 헤드라인)에서 어떤 신호인지. 입력에 '세부 항목'이 있으면
+  헤드라인을 움직인 항목을 근거로 짚는다 (CPI: 주거비·슈퍼코어·상품, PPI: 서비스·유통 마진, 고용: 업종 쏠림·수정치·참가율,
+  PCE: 슈퍼코어·서비스·실질 소비·저축률).
+  세부 항목을 전부 나열하지 말고 결론을 바꾸는 1~2개만"""
+_FEDWATCH = """입력에 'FOMC 회의별 확률 변화'가 있으면
+  그 숫자(예: "1월 인상 확률 67% → 70%")를 근거로 쓴다. 변화가 0~2%p면 "확률은 거의 그대로"처럼 짧게"""
+_MARKET = "- market: 시장 반응·다음 확인 — 발표 후 30분 금리·달러·선물 움직임과 다음에 볼 지표/일정"
+
+# 30분 뒤 한 번에 해석 (즉시 해석 대상이 아닌 지표 · 즉시 해석을 못 한 발표)
+SYSTEM = f"""{_INTRO}
+
+{_RULES}
+{_CONTRA}
 
 항목
 - headline: 결론 한 줄. 지표 이름은 제목에 이미 있으니 쓰지 말고, 무슨 신호인지 → 시장이 어떻게 받았는지.
   (예: "노동수요 다시 강해짐 → 인하 기대 후퇴, 금리↑ 달러↑ 주식↓")
-- meaning: 의미 — 추세(최근 몇 달 흐름, 근원 vs 헤드라인)에서 어떤 신호인지. 입력에 '세부 항목'이 있으면
-  헤드라인을 움직인 항목을 근거로 짚는다 (CPI: 주거비·슈퍼코어·상품, PPI: 서비스·유통 마진, 고용: 업종 쏠림·수정치·참가율,
-  PCE: 슈퍼코어·서비스·실질 소비·저축률).
-  세부 항목을 전부 나열하지 말고 결론을 바꾸는 1~2개만
-- fed: 연준·금리 함의 — 인하/동결/인상 기대와 2년물·10년물 방향. 입력에 'FOMC 회의별 확률 변화'가 있으면
-  그 숫자(예: "1월 인상 확률 67% → 70%")를 근거로 쓴다. 변화가 0~2%p면 "확률은 거의 그대로"처럼 짧게
-- market: 시장 반응·다음 확인 — 발표 후 30분 금리·달러·선물 움직임과 다음에 볼 지표/일정"""
+{_MEANING}
+- fed: 연준·금리 함의 — 인하/동결/인상 기대와 2년물·10년물 방향. {_FEDWATCH}
+{_MARKET}"""
 SCHEMA = {
     "type": "object",
     "properties": {k: {"type": "string"} for k in ("headline", "meaning", "fed", "market")},
     "required": ["headline", "meaning", "fed", "market"], "additionalProperties": False,
+}
+
+# ⚡속보 직후 즉시 해석: 숫자·세부 항목만 (시장 반응 전)
+QUICK_SYSTEM = f"""{_INTRO}
+아직 시장 반응은 보지 않은 상태다. 발표 숫자·최근 추이·세부 항목만으로 해석한다.
+
+{_RULES}
+- 금리·달러·주가가 어떻게 움직였는지, FOMC 확률이 얼마인지는 아직 모르므로 쓰지 않는다.
+- 다음에 볼 지표·일정은 쓰지 않는다 (30분 뒤 시장 반응 메시지에 들어감).
+
+항목
+- headline: 결론 한 줄. 지표 이름은 제목에 이미 있으니 쓰지 말고, 무슨 신호인지만.
+  (예: "에너지에 가려진 근원 반등 — 압력은 지속, 가속은 아님")
+{_MEANING}
+- fed: 연준·금리 함의 — 숫자만 보면 인하/동결/인상 기대에 어느 쪽 재료인지, 2년물 금리에 어느 방향 압력인지.
+  물가 목표 2%·기준금리 상단 대비 어디쯤인지. 단정하지 말고 "~쪽 재료임" 정도로"""
+QUICK_SCHEMA = {
+    "type": "object",
+    "properties": {k: {"type": "string"} for k in ("headline", "meaning", "fed")},
+    "required": ["headline", "meaning", "fed"], "additionalProperties": False,
+}
+
+# 즉시 해석이 이미 나간 발표의 30분 뒤: 시장 반응만
+MARKET_SYSTEM = f"""{_INTRO}
+발표 직후 숫자 해석(의미·연준·금리)은 이미 따로 보냈다(입력의 '즉시 해석'). 이번에는 발표 후 30분 시장 반응만 정리한다.
+
+{_RULES}
+{_CONTRA}
+- 즉시 해석의 내용을 되풀이하지 않는다. 시장이 그 해석대로 받았는지, 엇갈렸는지에 집중한다.
+- market은 3~4문장 이내. 입력에 없는 자료는 "없음"이라고 언급하지 말고 그냥 건너뛴다.
+
+항목
+- headline: 결론 한 줄. 지표 이름은 쓰지 말고, 무슨 신호였는지 → 시장이 어떻게 받았는지.
+  (예: "근원 반등에도 금리·달러 보합, 주식 선물 소폭 하락")
+- market: 시장 반응·다음 확인 — 발표 후 30분 2년물·10년물 금리·달러·선물 움직임, {_FEDWATCH}.
+  마지막에 다음에 볼 지표/일정 이름만"""
+MARKET_SCHEMA = {
+    "type": "object",
+    "properties": {k: {"type": "string"} for k in ("headline", "market")},
+    "required": ["headline", "market"], "additionalProperties": False,
 }
 SECTIONS = (("meaning", "의미"), ("fed", "연준·금리"), ("market", "시장 반응·다음"))
 
@@ -178,8 +228,9 @@ def detail_reaction(t: datetime, rows: list[dict]) -> list[str]:
     return out
 
 
-def build_facts(t: datetime, rows: list[dict], reaction: list[str], fed: list[str] | None = None,
+def build_facts(t: datetime, rows: list[dict], reaction: list[str] | None, fed: list[str] | None = None,
                 detail: list[str] | None = None) -> str:
+    """reaction=None → 시장 반응 칸 없이 (발표 즉시 해석용)."""
     kst = t.astimezone(ZoneInfo("Asia/Seoul"))
     lines = [f"발표 시각: 미 동부 {t:%Y-%m-%d %H:%M} (한국 {kst:%m/%d %H:%M})", "", "이번 발표 (지표 | 실제 | 예상 | 이전):"]
     lines += [f"- {r['eventName'].strip()} | {_clean(r.get('actual'))} | {_clean(r.get('consensus'))} | "
@@ -189,7 +240,8 @@ def build_facts(t: datetime, rows: list[dict], reaction: list[str], fed: list[st
         lines += ["", "FRED 최근 추이 (최근 6개, 이번 발표분이 이미 반영됐을 수 있음):"] + ctx
     if detail:
         lines += ["", "세부 항목 (BLS·BEA 공식):"] + detail
-    lines += ["", "발표 전후 30분 시장 반응 (발표 5분 전 → 30분 뒤):"] + (reaction or ["- (자료 없음)"])
+    if reaction is not None:
+        lines += ["", "발표 전후 30분 시장 반응 (발표 5분 전 → 30분 뒤):"] + (reaction or ["- (자료 없음)"])
     if fed:
         lines += ["", "FOMC 회의별 확률 변화 (연방기금금리 선물, FedWatch 방식, 발표 5분 전 → 30분 뒤 · 지연 시세):"] + fed
     try:  # 정책금리 맥락
@@ -198,7 +250,20 @@ def build_facts(t: datetime, rows: list[dict], reaction: list[str], fed: list[st
         lines += ["", f"참고: 연준 기준금리 상단 {upper:.2f}%, 연준 물가 목표 2%"]
     except Exception:
         lines += ["", "참고: 연준 물가 목표 2%"]
+    nxt = next_fomc(t.date())
+    if nxt:  # 'X월 FOMC'를 지어내지 않게 (12/15 해석이 이미 지난 12월 회의를 '다음'으로 씀)
+        lines.append(f"참고: 다음 FOMC 결정 {nxt.month}월 {nxt.day}일")
     return "\n".join(lines)
+
+
+def next_fomc(day):
+    """day 다음 FOMC 결정일 (.cache/fomc_meetings.json, 없으면 None)."""
+    from datetime import date
+    try:
+        days = sorted(date.fromisoformat(d) for d in json.loads((config.CACHE_DIR / "fomc_meetings.json").read_text()))
+    except Exception:
+        return None
+    return next((d for d in days if d > day), None)
 
 
 # ── 3) 숫자 검증 ───────────────────────────────────────
@@ -224,12 +289,12 @@ def drop_sentences(text: str, bad: set[str]) -> str:
 
 
 # ── 4) 실행 ───────────────────────────────────────────
-def interpret(facts: str) -> tuple[dict, dict]:
+def interpret(facts: str, system: str = SYSTEM, schema: dict = SCHEMA) -> tuple[dict, dict]:
     from summarize import run_claude
-    data, meta = run_claude(SYSTEM, SCHEMA, facts, "아래 발표 숫자와 시장 반응을 규칙에 따라 해석해 JSON으로만 답하라.")
+    data, meta = run_claude(system, schema, facts, "아래 발표 숫자와 시장 반응을 규칙에 따라 해석해 JSON으로만 답하라.")
     bad = set().union(*(unknown_numbers(v, facts) for v in data.values()))
     if bad:
-        data, meta = run_claude(SYSTEM, SCHEMA, facts,
+        data, meta = run_claude(system, schema, facts,
                                 f"입력에 없는 숫자({', '.join(sorted(bad))})를 쓰지 말고 다시 해석해 JSON으로만 답하라.")
         bad = set().union(*(unknown_numbers(v, facts) for v in data.values()))
         if bad:
@@ -362,18 +427,93 @@ def flash_sent(slot: str) -> bool:
 
 def telegram_text(ins: dict) -> str:
     """맨 위 = '🧠 경제 지표 발표 해석 · 발표 시각' 제목 (속보 ⚡와 구분, 속보가 안 나간 발표도 시각을 알 수 있게),
-    그 아래 발표 숫자 굵게 (HTML, 지표가 여러 개면 여러 줄 · 예전 기록은 지표 이름), 결론 한 줄·항목."""
-    body = "\n".join(f"• {lab}: {ins[k]}" for k, lab in SECTIONS if ins.get(k))
+    그 아래 발표 숫자 굵게 (HTML, 지표가 여러 개면 여러 줄 · 예전 기록은 지표 이름), 결론 한 줄·항목.
+    즉시 해석(의미·연준)이 이미 나간 발표는 30분 뒤 '시장 반응'만."""
+    quick = bool(ins.get("quick"))
+    sections = [x for x in SECTIONS if x[0] == "market"] if quick else SECTIONS
+    body = "\n".join(f"• {lab}: {ins[k]}" for k, lab in sections if ins.get(k))
     nums = "\n".join(f"<b>{esc(x)}</b>" for x in ins.get("numbers") or [indicator_names(ins)])
     when = f" · {esc(ins['when_kst'])} KST" if ins.get("when_kst") else ""
-    return f"<b>🧠 경제 지표 발표 해석{when}</b>\n{nums}\n{esc(ins['headline'])}\n\n{esc(body)}"
+    title = "📈 발표 30분 시장 반응" if quick else "🧠 경제 지표 발표 해석"
+    return f"<b>{title}{when}</b>\n{nums}\n{esc(ins['headline'])}\n\n{esc(body)}"
+
+
+def quick_text(ins: dict) -> str:
+    """⚡속보 바로 뒤 즉시 해석: 숫자는 속보에 있으니 결론·의미·연준·금리만."""
+    body = "\n".join(f"• {lab}: {ins[k]}" for k, lab in SECTIONS if k != "market" and ins.get(k))
+    return (f"<b>🔎 {esc(indicator_names(ins))} 즉시 해석 · {esc(ins['when_kst'])} KST</b>\n"
+            f"{esc(ins['headline'])}\n\n{esc(body)}")
+
+
+# ── 발표 즉시 해석 (flash.py가 1분마다, ⚡속보 바로 뒤) ─────────────
+# 세부 항목(BLS·BEA)이 있는 지표만 — 나머지는 30분 뒤 한 번에 해석
+QUICK = {"cpi", "core cpi", "ppi", "core ppi", "nonfarm payrolls", "unemployment rate", "pce price index",
+         "core pce price index"}
+QUICK_DETAIL_WAIT = timedelta(minutes=6)  # 세부 항목·같은 시각 지표가 아직이면 이때까지 기다림, 그 뒤엔 있는 것만으로
+QUICK_GIVE_UP = timedelta(minutes=20)     # 이보다 늦으면(맥이 잠들었다 깸) 즉시 해석 없이 30분 해석이 전부 맡음
+
+
+def _save(ins: dict) -> None:
+    store = [ins] + [x for x in load() if x["slot"] != ins["slot"]]
+    STORE.write_text(json.dumps(store[:60], ensure_ascii=False, indent=1))
+    HISTORY.parent.mkdir(exist_ok=True)
+    with HISTORY.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(ins, ensure_ascii=False) + "\n")
+
+
+def _post(text: str, send=None, channel=None, log=None) -> None:
+    if send:
+        try:
+            send(text)
+        except Exception as e:
+            if log:
+                log.warning(f"해석 텔레그램 전송 실패: {e}")
+    if channel:
+        channel(text)
+
+
+def quick_check(now: datetime | None = None, send=None, channel=None, log=None) -> list[dict]:
+    """방금 나온 CPI·PPI·고용·PCE를 숫자·세부 항목만으로 해석해 보낸다 (의미·연준·금리). 시장 반응은 30분 뒤."""
+    from data.consensus import fetch_day
+    now = (now or datetime.now(NY)).astimezone(NY)
+    have = {x["slot"] for x in load()}
+    new = []
+    for t, group in release_slots(fetch_day(now.date()), now.date()):
+        key = slot_key(t)
+        if key in have or not (t <= now <= t + QUICK_GIVE_UP):
+            continue
+        if not any(r["eventName"].strip().lower() in QUICK and (r.get("actual") or "").strip() not in ("", "&nbsp;")
+                   for r in group):
+            continue
+        early = now < t + QUICK_DETAIL_WAIT
+        if early and pending(group):
+            continue
+        detail = detail_reaction(t, group)
+        if early and not detail:  # BLS·BEA 세부 항목이 아직 → 다음 분에 다시
+            continue
+        facts = build_facts(t, group, None, detail=detail)
+        data, meta = interpret(facts, QUICK_SYSTEM, QUICK_SCHEMA)
+        kst = t.astimezone(ZoneInfo("Asia/Seoul"))
+        ins = {"slot": key, "when_kst": f"{kst:%m/%d %H:%M}", "created": datetime.now(NY).isoformat(timespec="seconds"),
+               "events": [r["eventName"].strip() for r in group], "numbers": number_lines(group),
+               "flash_sent": flash_sent(key), "stage": "quick", **data, "facts": facts,
+               "quick": {"headline": data["headline"], "facts": facts, "meta": meta,
+                         "created": datetime.now(NY).isoformat(timespec="seconds")}, "meta": meta}
+        _save(ins)
+        _post(quick_text(ins), send, channel, log)
+        if log:
+            log.info(f"발표 즉시 해석: {key} (세부 항목 {len(detail)}줄)")
+        new.append(ins)
+    return new
 
 
 def check_and_run(now: datetime | None = None, send=None, log=None, channel=None) -> list[dict]:
     """오늘 발표 묶음 중 30분이 지났고 아직 해석하지 않은 것을 해석. 새로 만든 해석 목록을 돌려준다."""
     from data.consensus import fetch_day
     now = (now or datetime.now(NY)).astimezone(NY)
-    done = {x["slot"] for x in load()}
+    stored = load()
+    done = {x["slot"] for x in stored if x.get("stage") != "quick"}
+    quick = {x["slot"]: x for x in stored if x.get("stage") == "quick"}
     new = []
     for day in (now.date() - timedelta(days=1), now.date()):  # 자정 넘어 따라잡기용으로 전날도
         try:
@@ -386,32 +526,28 @@ def check_and_run(now: datetime | None = None, send=None, log=None, channel=None
                 continue
             if now < t + MAX_WAIT and pending(group):  # 한 지표만으로 해석하고 끝내지 않게
                 continue
-            facts = build_facts(t, group, market_reaction(t), fed_reaction(t, t + WAIT), detail_reaction(t, group))
-            data, meta = interpret(facts)
+            q = quick.get(key)
+            facts = build_facts(t, group, market_reaction(t), fed_reaction(t, t + WAIT),
+                                None if q else detail_reaction(t, group))
+            if q:  # 의미·연준은 이미 나감 → 시장 반응만 (즉시 해석과 엇갈리는지 보도록 함께 넘김)
+                facts += f"\n\n즉시 해석 (발표 직후 이미 보냄):\n- 의미: {q['meaning']}\n- 연준·금리: {q['fed']}"
+                data, meta = interpret(facts, MARKET_SYSTEM, MARKET_SCHEMA)
+            else:
+                data, meta = interpret(facts)
             kst = t.astimezone(ZoneInfo("Asia/Seoul"))
-            ins = {"slot": key, "when_kst": f"{kst:%m/%d %H:%M}", "created": datetime.now(NY).isoformat(timespec="seconds"),
+            ins = {**(q or {}), "slot": key, "when_kst": f"{kst:%m/%d %H:%M}",
+                   "created": datetime.now(NY).isoformat(timespec="seconds"),
                    "events": [r["eventName"].strip() for r in group], "numbers": number_lines(group),
-                   "flash_sent": flash_sent(key), **data, "facts": facts, "meta": meta}
-            store = [ins] + [x for x in load() if x["slot"] != key]
-            STORE.write_text(json.dumps(store[:60], ensure_ascii=False, indent=1))
-            HISTORY.parent.mkdir(exist_ok=True)
-            with HISTORY.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(ins, ensure_ascii=False) + "\n")
-            if send:
-                try:
-                    send(telegram_text(ins))
-                except Exception as e:
-                    if log:
-                        log.warning(f"해석 텔레그램 전송 실패: {e}")
-            if channel:
-                channel(telegram_text(ins))
+                   "flash_sent": flash_sent(key), "stage": "full", **data, "facts": facts, "meta": meta}
+            _save(ins)
+            _post(telegram_text(ins), send, channel, log)
             if log:
                 log.info(f"발표 해석 저장: {key} ({', '.join(ins['events'][:4])}…)")
             new.append(ins)
             done.add(key)
     # 장 마감 반응: 해석은 있는데 아직 마감 반응이 없고, 그날 미 동부 16:20이 지난 것
     for ins in load():
-        if "close" not in ins and close_time(ins["slot"]) <= now <= close_time(ins["slot"]) + CLOSE_GIVE_UP:
+        if "close" not in ins and ins.get("stage") != "quick" and close_time(ins["slot"]) <= now <= close_time(ins["slot"]) + CLOSE_GIVE_UP:
             try:
                 add_close(ins, send=send, log=log, channel=channel)
             except Exception as e:
