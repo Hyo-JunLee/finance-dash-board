@@ -75,7 +75,8 @@ how_to_read(
     "**🧭 오늘 무엇이 바뀌었나**: 규칙으로 모은 요약 (AI 아님). 시세는 평소 하루 변동 대비 배수, "
     "새 소식은 지난 24시간, 일정은 앞으로 24시간",
     "**지표 일정**: 일정·예상·이전 = ForexFactory · 실제치 = BLS·BEA·Census·ISM·ADP 직접(발표 1\\~2분 뒤), "
-    "그 외 Nasdaq 캘린더 · 1분 자동 갱신",
+    "그 외 Nasdaq 캘린더 · 1분 자동 갱신 · 🇰🇷 한국은 Nasdaq 한국 일정(중요도 직접 지정)과 금통위 · "
+    "그 밖 나라는 중앙은행 금리 결정만 (전체 일정은 매크로 > 경제 캘린더)",
     "**이슈·리서치 요약**: AI(Claude)가 하루 2회(08:30·16:00) 묶어 요약 · 이슈 막대 = 관련 기사 수 · "
     "틀리거나 빠진 내용이 있을 수 있어 숫자·판단은 원문 링크로 확인 · 의견은 각 채널 작성자의 것이며 투자 권유가 아님",
     "" if config.PUBLIC_MODE else "**바이사이드 관점**: 사후 설명·단순 전달은 빼고 논지·시장 반영과의 차이·확인/반증 신호만 · "
@@ -257,21 +258,30 @@ st.divider()
 
 @st.fragment(run_every="60s")  # 발표 직후 실제치가 새로고침 없이 들어오게
 def _week_calendar(impacts: list[str]) -> None:
+    from data.world_calendar import brief_rows, get_world_actuals, get_world_calendar
     try:
         cal = get_week_calendar()
     except Exception as e:
         st.warning(f"일정을 불러오지 못했습니다: {e}")
         cal = pd.DataFrame()
+    try:  # 한국 일정 + 해외 중앙은행 금리 결정
+        extra = brief_rows(get_world_calendar())
+    except Exception:
+        extra = pd.DataFrame()
+    if not extra.empty:
+        cal = pd.concat([cal, extra], ignore_index=True).sort_values("일시(KST)", kind="stable").reset_index(drop=True)
     if cal.empty:
         st.info("표시할 일정이 없습니다.")
     else:
         now = pd.Timestamp.now(tz="Asia/Seoul")
         view = cal[cal["_impact"].isin(impacts + ["Holiday"])].copy()
         view.insert(0, "", view["일시(KST)"].map(lambda t: "✅" if t <= now else ""))
-        try:
-            actuals = get_week_actuals(actuals_bucket())
-        except Exception:
-            actuals = {}
+        actuals = {}
+        for fn in (get_week_actuals, get_world_actuals):
+            try:
+                actuals.update(fn(actuals_bucket()))
+            except Exception:
+                pass
         view.insert(view.columns.get_loc("예상"), "실제", view["_key"].map(actuals))
         view[["실제", "예상", "이전"]] = view[["실제", "예상", "이전"]].fillna("-")
         view["중요도"] = view["중요도"].str.split().str[0]  # 아이콘만 표시
@@ -296,7 +306,7 @@ def _week_calendar(impacts: list[str]) -> None:
             column_config={
                 "": st.column_config.TextColumn(width=28, help="✅ 발표 완료"),
                 "일시(KST)": st.column_config.TextColumn(width=108),
-                "지표": st.column_config.TextColumn(width=210),
+                "지표": st.column_config.TextColumn(width=210, help="국기 없음 = 미국 · 🇰🇷 한국 · 그 밖 나라는 중앙은행 금리 결정만"),
                 "중요도": st.column_config.TextColumn("", width=30, help="🔴 높음 · 🟠 중간 · 🟡 낮음 · ⚪ 휴일"),
                 "실제": st.column_config.TextColumn(width=58, help="발표 결과 (BLS 지표는 BLS 직접, 그 외 Nasdaq 캘린더). 예상보다 높으면 빨강, 낮으면 파랑"),
                 "예상": st.column_config.TextColumn(width=52),
@@ -313,7 +323,7 @@ def _week_calendar(impacts: list[str]) -> None:
 cal_col, recent_col = st.columns([5, 6], gap="large")
 
 with cal_col:
-    st.subheader("🗓️ 이번 주 미국 경제지표 일정")
+    st.subheader("🗓️ 이번 주 주요 경제지표 일정")
     impacts = st.pills(
         "중요도", ["High", "Medium", "Low"], default=["High", "Medium"],
         selection_mode="multi", format_func={"High": "🔴 높음", "Medium": "🟠 중간", "Low": "🟡 낮음"}.get,

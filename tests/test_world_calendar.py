@@ -53,3 +53,21 @@ def test_kr_nasdaq_rows():
 
 def test_skip_countries():
     assert not {"CAD", "NZD", "CHF"} & set(w.COUNTRY)
+
+
+def test_brief_rows():
+    import pandas as pd
+    t = pd.Timestamp("2026-12-17 21:00", tz="Asia/Seoul")
+    world = pd.DataFrame([
+        {"일시(KST)": t, "나라": "🇬🇧 영국", "중요도": "🔴 높음", "지표": "BOE 기준금리 (결정)", "예상": "4.25%", "이전": "4.00%",
+         "_cur": "GBP", "_impact": "High", "_key": "a"},
+        {"일시(KST)": t, "나라": "🇬🇧 영국", "중요도": "🔴 높음", "지표": "BOE 통화정책 요약", "예상": None, "이전": None,
+         "_cur": "GBP", "_impact": "High", "_key": "b"},
+        {"일시(KST)": t, "나라": "🇺🇸 미국", "중요도": "🔴 높음", "지표": "CPI (결정)", "예상": None, "이전": None,
+         "_cur": "USD", "_impact": "High", "_key": "c"},
+        {"일시(KST)": t, "나라": "🇰🇷 한국", "중요도": "🟠 중간", "지표": "실업률", "예상": None, "이전": "2.5%",
+         "_cur": "KRW", "_impact": "Medium", "_key": "d"}])
+    out = w.brief_rows(world)
+    assert out["지표"].tolist() == ["🇬🇧 BOE 기준금리 (결정)", "🇰🇷 실업률"]
+    assert list(out.columns) == ["일시(KST)", "지표", "중요도", "예상", "이전", "_impact", "_key"]
+    assert w.brief_rows(pd.DataFrame()).empty

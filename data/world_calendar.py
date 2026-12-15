@@ -26,7 +26,7 @@ NASDAQ_COUNTRY = {"EUR": ("Euro Zone", "Germany", "France", "Italy", "Spain", "B
 
 # ── 지표명 한글 (미국 외) ───────────────────────────────
 _EXACT = {
-    "Main Refinancing Rate": "ECB 재융자금리 (결정)", "Deposit Facility Rate": "ECB 예금금리 (결정)",
+    "Main Refinancing Rate": "ECB 금리 (결정)", "Deposit Facility Rate": "ECB 예금금리 (결정)",
     "ECB Press Conference": "ECB 기자회견", "Official Bank Rate": "BOE 기준금리 (결정)",
     "MPC Official Bank Rate Votes": "BOE 금리 표결 (인상-동결-인하)", "Monetary Policy Summary": "BOE 통화정책 요약",
     "BOJ Policy Rate": "BOJ 정책금리 (결정)", "BOJ Press Conference": "BOJ 기자회견", "BOJ Outlook Report": "BOJ 전망 보고서",
@@ -148,6 +148,18 @@ def kr_rows(start: date, end: date, events: list[dict] | None = None) -> list[di
         out.append({"일시(KST)": t, "나라": COUNTRY["KRW"], "중요도": IMPACT_KO[imp], "지표": e["일정"], "예상": None,
                     "이전": None, "_cur": "KRW", "_impact": imp, "_key": f"KR|{e['일정']}|{e['날짜']}"})
     return out
+
+
+def brief_rows(world: pd.DataFrame) -> pd.DataFrame:
+    """데일리 브리핑 일정표에 미국과 함께 넣을 행: 한국 전부 + 해외 중앙은행 금리 결정 (지표명 앞에 국기).
+    열은 미국 일정표(econ_calendar.get_week_calendar)와 같게 [일시(KST), 지표, 중요도, 예상, 이전, _impact, _key]."""
+    cols = ["일시(KST)", "지표", "중요도", "예상", "이전", "_impact", "_key"]
+    if world is None or world.empty:
+        return pd.DataFrame(columns=cols)
+    keep = (world["_cur"] == "KRW") | ((world["_cur"] != "USD") & world["지표"].str.endswith("(결정)"))
+    out = world[keep].copy()
+    out["지표"] = out["나라"].str.split().str[0] + " " + out["지표"]
+    return out[cols]
 
 
 # ── 한국 (Nasdaq South Korea) ─────────────────────────
