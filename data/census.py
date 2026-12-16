@@ -25,14 +25,15 @@ NY = ZoneInfo("America/New_York")
 _H = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/129.0 Safari/537.36"}
 _MONTHS = {m: i for i, m in enumerate(["January", "February", "March", "April", "May", "June", "July", "August",
                                        "September", "October", "November", "December"], 1)}
-_MOVE = r"(?:(up|down) ([\d.]+) percent[^)]*\)\*?|(virtually unchanged))"
+# 보합도 '(±0.4 percent)*'가 붙음 (2026-12-16 "virtually unchanged (±0.4 percent)* from …, but up 6.2 percent")
+_MOVE = r"(?:(up|down) ([\d.]+) percent[^)]*\)\*?|(virtually unchanged)(?: \([^)]*\)\*?)?)"
 
 
 def parse(page: str) -> dict | None:
     """→ {"ref": "2026-10", "m/m": "0.2%", "y/y": "6.8%"} (못 읽으면 None)."""
     text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", page)))
     m = re.search(r"retail and food services sales for (\w+) (\d{4}),.{0,300}?were \$[\d.,]+ billion, "
-                  + _MOVE + r" from the previous month, and " + _MOVE + r" from", text)
+                  + _MOVE + r" from the previous month, (?:and|but) " + _MOVE + r" from", text)
     if not m or m.group(1) not in _MONTHS:
         return None
 
