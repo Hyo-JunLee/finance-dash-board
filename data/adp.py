@@ -27,8 +27,10 @@ NASDAQ_NAME = "adp nonfarm employment change"
 _H = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/129.0 Safari/537.36"}
 _MONTHS = {m: i for i, m in enumerate(["January", "February", "March", "April", "May", "June", "July", "August",
                                        "September", "October", "November", "December"], 1)}
-_TITLE = re.compile(r"(?:Private[- ]Sector Employment (Increased|Decreased|Rose|Fell)|Private Employers (Added|Shed|Lost))"
-                    r" by ([\d,]+) Jobs in (\w+)|Private Employers (Added|Shed|Lost) ([\d,]+) Jobs in (\w+)")
+_TITLE = re.compile(r"(?:Private[- ]Sector Employment (Increased|Decreased|Rose|Fell|Grew|Declined|Dropped)|Private Employers (Added|Shed|Lost|Cut))"
+                    r" by ([\d,]+) Jobs in (\w+)|Private Employers (Added|Shed|Lost|Cut) ([\d,]+) Jobs in (\w+)")
+# 보합: "Private-Sector Employment Was Unchanged in November" / "… Was Flat …" / "… Held Steady …" → 0K
+_FLAT = re.compile(r"Private[- ]Sector Employment (?:Was |Remained |Held )?(?:Unchanged|Flat|Steady|Little Changed) in (\w+)", re.I)
 
 
 def parse(page: str) -> dict[str, str]:
@@ -40,8 +42,11 @@ def parse(page: str) -> dict[str, str]:
         if month not in _MONTHS:
             continue
         k = int(num.replace(",", "")) / 1000
-        sign = -1 if verb in ("Decreased", "Fell", "Shed", "Lost") else 1
+        sign = -1 if verb in ("Decreased", "Fell", "Declined", "Dropped", "Shed", "Lost", "Cut") else 1
         out.setdefault(str(_MONTHS[month]), f"{sign * k:,.0f}K")
+    for m in _FLAT.finditer(html.unescape(page)):
+        if m.group(1).capitalize() in _MONTHS:
+            out.setdefault(str(_MONTHS[m.group(1).capitalize()]), "0K")
     return out
 
 
@@ -98,7 +103,7 @@ WEEKLY_PAGE = "https://mediacenter.adp.com/workforce-data-releases"
 WEEKLY_STORE = config.CACHE_DIR / "adp_weekly_actuals.json"
 WEEKLY_NAME = "adp employment change weekly"
 _WEEKLY = re.compile(r"(" + "|".join(_MONTHS) + r") (\d{1,2}), (\d{4})\s*[–—-]\s*For the four weeks ending [^,]+, \d{4},"
-                     r"\s*U\.S\. private employers (added|lost|shed|cut) an average of ([\d,]+) jobs per week")
+                     r"\s*U\.S\. private employers (added|gained|lost|shed|cut|dropped) an average of ([\d,]+) jobs per week")
 
 
 def parse_weekly(page: str) -> dict[str, str]:
@@ -106,7 +111,7 @@ def parse_weekly(page: str) -> dict[str, str]:
     text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(page)))
     out = {}
     for mon, d, y, verb, num in _WEEKLY.findall(text):
-        k = int(num.replace(",", "")) / 1000 * (1 if verb == "added" else -1)
+        k = int(num.replace(",", "")) / 1000 * (1 if verb in ("added", "gained") else -1)
         out.setdefault(date(int(y), _MONTHS[mon], int(d)).isoformat(), f"{k:.2f}K")
     return out
 

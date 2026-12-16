@@ -157,7 +157,7 @@ def fill_nasdaq_rows(release_day, rows: list[dict], now: datetime) -> list[dict]
     got = actuals([(c, t) for _, t, cands in todo for c in cands], now)
     for x, t, cands in todo:
         vals = [(c, got[(c, t.isoformat())]) for c in cands if (c, t.isoformat()) in got]
-        if not vals:
+        if not vals or len(vals) < len(cands):  # 전월비만 받고 전년비는 아직이면 전년비 줄에 전월비가 붙을 수 있어 기다림
             continue
         ref = parse_value(x.get("previous")) if parse_value(x.get("previous")) is not None else parse_value(x.get("consensus"))
         if len(vals) > 1 and ref is not None:  # 전월비(0.3)와 전년비(3.0) 중 이전치와 가까운 쪽

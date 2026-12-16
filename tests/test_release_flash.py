@@ -61,3 +61,29 @@ def test_jobs_report_includes_wages(tmp_path, monkeypatch):
 def test_adp_and_sp_pmi_in_flash():
     assert {"adp nonfarm employment change", "s&p global services pmi"} <= rf.EXTRA
     assert rf.in_window(datetime(2026, 12, 2, 8, 15, tzinfo=NY))   # ADP 08:15 ET
+
+
+def test_missing_actual_warns_once_personal_only(tmp_path, monkeypatch):
+    rows = [{"gmt": "8:30", "eventName": "Retail Sales", "actual": "&nbsp;", "consensus": "0.0%", "previous": "0.2%"},
+            {"gmt": "8:30", "eventName": "Retail Control", "actual": "0.7%", "consensus": "0.4%", "previous": "0.6%"}]
+    _setup(tmp_path, monkeypatch, rows)
+    monkeypatch.setattr(rf, "_recent_error", lambda mod, minutes=30: "문장 못 읽음: Advance estimates …" if mod == "census" else "")
+    sent, posted = [], []
+    rf.check(datetime(2026, 12, 16, 8, 35, tzinfo=NY), send=sent.append, channel=posted.append)
+    assert len(sent) == 1 and "⚠" not in sent[0] and "소매판매 컨트롤 그룹 0.7%" in sent[0]  # 10분 전: 경고 없음
+    rf.check(datetime(2026, 12, 16, 8, 41, tzinfo=NY), send=sent.append, channel=posted.append)
+    assert len(sent) == 2 and sent[1].startswith("<b>⚠ 실제치 미수신 · 12/16 22:30 KST 발표</b>")
+    assert "• 소매판매 — Census" in sent[1] and "문장 못 읽음" in sent[1] and len(posted) == 1  # 채널엔 경고 안 감
+    rf.check(datetime(2026, 12, 16, 8, 50, tzinfo=NY), send=sent.append)
+    assert len(sent) == 2                                                    # 경고는 한 번만
+    rows[0]["actual"] = "0.0%"
+    rf.check(datetime(2026, 12, 16, 8, 55, tzinfo=NY), send=sent.append)
+    assert len(sent) == 3 and "소매판매 0.0%" in sent[2]                     # 늦게 들어오면 속보는 그대로
+
+
+def test_dual_labels_with_duplicate_rows():
+    rows = [{"eventName": "Average Hourly Earnings", "previous": "0.4%"},
+            {"eventName": "Average Hourly Earnings", "previous": "3.2%"},
+            {"eventName": "Average Hourly Earnings", "previous": "0.4%"}]
+    lab = rf._labels(rows)
+    assert [lab[id(r)] for r in rows] == ["시간당 임금 (전월비)", "시간당 임금 (전년비)", "시간당 임금 (전월비)"]

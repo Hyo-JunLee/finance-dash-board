@@ -44,7 +44,10 @@ def _expectation(text: str, lead: str) -> str | None:
     if not m:
         return None
     sent = m.group(1)
-    v = re.search(r"\bto (\d+(?:\.\d)?)%", sent) or re.search(r"\bat (\d+(?:\.\d)?)%", sent)
+    # 'from 3.7% … to 3.5%' → to · 'reaching/hitting 4.1%' · 'unchanged at 3.5%' · 'a reading of 3.5%' 순으로
+    v = next((m for pat in (r"\bto (\d+(?:\.\d)?)%", r"\b(?:reaching|hitting|landing at) (\d+(?:\.\d)?)%",
+                            r"\bat (\d+(?:\.\d)?)%", r"\bof (\d+(?:\.\d)?)%")
+              for m in [re.search(pat, sent)] if m), None)
     return f"{float(v.group(1)):.1f}%" if v else None
 
 

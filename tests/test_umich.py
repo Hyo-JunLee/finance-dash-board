@@ -29,3 +29,8 @@ def test_fill_rows_only_for_same_month(tmp_path, monkeypatch):
     monkeypatch.setattr(umich, "STORE", tmp_path / "u2.json")
     old = PAGE.replace("December 2026", "November 2026")  # 아직 지난달 페이지
     assert all(r["actual"] == "&nbsp;" for r in umich.fill_nasdaq_rows(date(2026, 12, 4), _rows(), now, fetch=lambda: old))
+
+
+def test_expectation_phrasings():
+    assert umich._expectation("Year-ahead inflation expectations surged, reaching 4.1% this month. Next", "Year-ahead inflation expectations") == "4.1%"
+    assert umich._expectation("Year-ahead inflation expectations fell from 3.7% last month to 3.5% this month. x", "Year-ahead inflation expectations") == "3.5%"

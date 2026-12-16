@@ -60,3 +60,8 @@ def test_weekly_parse_and_fill():
         adp.WEEKLY_STORE = store
     weekly = [r for r in out if "Weekly" in r["eventName"]]
     assert len(weekly) == 1 and weekly[0]["gmt"] == "08:15" and weekly[0]["actual"] == "9.00K" and len(out) == 2
+
+
+def test_parse_flat_title():
+    assert adp.parse("ADP National Employment Report: Private-Sector Employment Was Unchanged in November") == {"11": "0K"}
+    assert adp.parse("ADP National Employment Report: Private-Sector Employment Declined by 12,000 Jobs in May") == {"5": "-12K"}
