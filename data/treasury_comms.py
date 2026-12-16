@@ -96,9 +96,15 @@ SYSTEM = """너는 미국 재무부와 채권·외환시장을 담당하는 이�
 - implication: 시장 함의 1문장 (market_relevant=false면 빈 문자열). 어느 자산에 어떤 방향 압력인지, 단정 금지.
 - quote: 가장 시장에 중요한 원문 문장 1개를 en에 글자 그대로, 한국어 뜻을 ko에 (통화 요약처럼 장관의 직접 발언이 없으면 둘 다 빈 문자열).
 
+- points: 텔레그램용 요점 2~8개 (market_relevant=false면 빈 목록, 짧은 성명은 2~3개로 충분). 원문 흐름 순서대로, 각 항목 1~2문장.
+  장관의 말을 전하는 간접화법으로 "~라고 함", "~고 봄", "~고 강조함", "~라고 밝힘"처럼 끝내고 마침표는 찍지 않는다.
+  통화·회담 요약(readout)은 재무부가 쓴 요약이므로 "~을 논의했다고 밝힘", "~에 합의했다고 함"처럼 쓴다.
+  인상적인 표현은 한국어로 옮겨 큰따옴표로 인용한다 (예: 이란은 "바다 위에 떠 있는 원유가 없다"고 함).
+  근거·수치·대상(국가·품목)을 구체적으로 담고, 함의·평가는 넣지 않는다.
+
 항목
 - headline: 한 줄 요약 (예: "베센트, 일본 재무상과 엔화 흐름 논의")
-- market_relevant, areas, summary, implication, quote"""
+- market_relevant, areas, summary, implication, quote, points"""
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -109,8 +115,9 @@ SCHEMA = {
         "implication": {"type": "string"},
         "quote": {"type": "object", "properties": {"en": {"type": "string"}, "ko": {"type": "string"}},
                   "required": ["en", "ko"], "additionalProperties": False},
+        "points": {"type": "array", "items": {"type": "string"}},
     },
-    "required": ["headline", "market_relevant", "areas", "summary", "implication", "quote"],
+    "required": ["headline", "market_relevant", "areas", "summary", "implication", "quote", "points"],
     "additionalProperties": False,
 }
 
@@ -130,6 +137,9 @@ def analyze(item: dict, text: str | None = None) -> dict:
         return drop_sentences(t, bad) if bad else t
     data["summary"] = [x for x in (clean(t) for t in data["summary"]) if x]
     data["implication"] = clean(data["implication"])
+    # 요점은 2문장을 묶어 써서 한 문장만 빼면 주어가 사라짐 → 원문에 없는 숫자가 있으면 항목째 뺌
+    data["points"] = [t.strip().removeprefix("- ").rstrip(".") for t in data.get("points", [])
+                      if t.strip() and not unknown_numbers(t, src)][:8]
     # 통화·회담 요약은 재무부가 쓴 요약문이라 장관 발언 인용이 아님 · 원문과 안 맞는 인용도 버림
     if item.get("sub") == "readouts" or (data["quote"]["en"] and not quote_ok(data["quote"]["en"], text)):
         data["quote"] = {"en": "", "ko": ""}
@@ -138,14 +148,11 @@ def analyze(item: dict, text: str | None = None) -> dict:
 
 
 def telegram_text(s: dict) -> str:
+    """■ 베센트 재무장관 발언 · 분야 (한 줄 띄우고) '- 요점' 목록 + 원문 링크. 요점이 없는 예전 기록은 요약으로."""
     areas = f" · {', '.join(s['areas'])}" if s.get("areas") else ""
-    lines = [f"🇺🇸 베센트 재무장관 {s['kind']}{areas}", s["headline"], ""]
-    lines += [f"• {x}" for x in s["summary"]]
-    if s["quote"]["en"]:
-        lines += ["", f"💬 {s['quote']['ko']}", f"   “{s['quote']['en']}”"]
-    if s.get("implication"):
-        lines += ["", f"📈 시장 함의: {s['implication']}"]
-    return "\n".join(lines) + f"\n🔗 {s['link']}"
+    points = s.get("points") or [x.rstrip(".") for x in s.get("summary") or []] or [s["headline"]]
+    return (f"<b>■ 베센트 재무장관 {html.escape(s['kind'], False)}{html.escape(areas, False)}</b>\n\n"
+            + "\n".join(f"- {html.escape(x, False)}" for x in points) + f"\n\n🔗 {html.escape(s['link'], False)}")
 
 
 def _load() -> dict:

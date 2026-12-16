@@ -32,9 +32,12 @@ def test_telegram_text():
     s = {"kind": "통화·회담 요약", "areas": ["달러·환율"], "headline": "베센트, 일본 재무상과 엔화 흐름 논의",
          "summary": ["엔화 전망과 외환시장 동향을 논의했음."], "quote": {"en": "", "ko": ""},
          "implication": "달러/엔에 대한 경계가 이어질 수 있음.", "link": "https://home.treasury.gov/news/press-releases/sb0703/"}
-    assert tc.telegram_text(s) == ("🇺🇸 베센트 재무장관 통화·회담 요약 · 달러·환율\n베센트, 일본 재무상과 엔화 흐름 논의\n\n"
-                                   "• 엔화 전망과 외환시장 동향을 논의했음.\n\n📈 시장 함의: 달러/엔에 대한 경계가 이어질 수 있음.\n"
+    assert tc.telegram_text(s) == ("<b>■ 베센트 재무장관 통화·회담 요약 · 달러·환율</b>\n\n"
+                                   "- 엔화 전망과 외환시장 동향을 논의했음\n\n"
                                    "🔗 https://home.treasury.gov/news/press-releases/sb0703/")
+    s["points"] = ["가토 재무상과 엔화 흐름을 논의했다고 밝힘", "과도한 변동성은 \"바람직하지 않다\"는 데 공감했다고 함"]
+    assert tc.telegram_text(s).split("\n\n")[1] == ("- 가토 재무상과 엔화 흐름을 논의했다고 밝힘\n"
+                                                    "- 과도한 변동성은 \"바람직하지 않다\"는 데 공감했다고 함")
 
 
 def test_check_first_run_marks_only_then_sends_relevant(monkeypatch, tmp_path):
