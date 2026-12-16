@@ -1066,7 +1066,7 @@ def render_release_insights(items: list[dict], previous: int = 5) -> None:
     if rest:
         with st.expander(f"지난 발표 해석 {len(rest)}개" + ("" if fresh else " (최근 7일 안 중요 지표 발표 없음)")):
             st.html(INSIGHT_CSS + "".join(_insight_html(x, top=False) + "<div style='height:.5rem'></div>" for x in rest))
-    st.caption("AI(Claude) 해석 — 숫자는 코드가 계산해 넘긴 값만 쓰도록 대조 검증 · CPI·PPI·고용·PCE는 발표 직후 숫자로 "
+    st.caption("AI(Claude) 해석 — 숫자는 코드가 계산해 넘긴 값만 쓰도록 대조 검증 · CPI·PPI·고용·PCE·소매판매·JOLTS·ISM은 발표 직후 숫자로 "
                "의미·연준을 먼저, 시장 반응은 30분 뒤 · 그 밖 지표는 발표 30분 뒤 반응까지 한 번에 해석, "
                "장 마감(한국 다음 날 아침) 반응을 한 줄 덧붙임 · 투자 판단의 근거가 아닌 참고용")
 

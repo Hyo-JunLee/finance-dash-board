@@ -34,7 +34,7 @@ def main() -> int:
     rc = 0
     from data import release_insight
 
-    def quick(send, channel, url, log):  # ⚡속보 바로 뒤 🔎 즉시 해석 (CPI·PPI·고용·PCE, 숫자만으로 의미·연준)
+    def quick(send, channel, url, log):  # ⚡속보 바로 뒤 🔎 즉시 해석 (CPI·PPI·고용·PCE·소매판매·JOLTS·ISM, 숫자만으로 의미·연준)
         release_insight.quick_check(send=send, channel=channel, log=log)
     for run, ok, name in ((release_flash.check, us, "발표 속보"), (quick, us, "발표 즉시 해석"),
                           (cb_flash.check, cb, "통화정책 결정 속보")):

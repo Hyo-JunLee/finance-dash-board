@@ -52,3 +52,12 @@ def test_xlsx_core_control_and_fill(tmp_path, monkeypatch):
                             fetch=lambda: "", fetch_xlsx=lambda: data)
     assert [r["actual"] for r in rows] == ["6.2%", "0.0%", "0.0%", "0.7%", "0.7%"]
     assert all(r["source"] == "Census" for r in rows)
+
+
+def test_detail_lines_sectors():
+    from pathlib import Path
+    data = (Path(__file__).parent / "fixtures_census_2026-11.xlsx").read_bytes()
+    lines = census.detail_lines(datetime(2026, 12, 16, 8, 30, tzinfo=census.NY), ["Retail Sales"], lambda: data)
+    assert "- 컨트롤 그룹(GDP 소비 계산에 쓰임): 0.7%" in lines and "- 주유소: -5.3% (+1.9%)" in lines
+    assert "- 건축자재: -0.1% (+0.9%)" in lines and len([x for x in lines if x.startswith("- ")]) == 4 + 13
+    assert census.detail_lines(datetime(2027, 1, 15, 8, 30, tzinfo=census.NY), ["Retail Sales"], lambda: data) == []

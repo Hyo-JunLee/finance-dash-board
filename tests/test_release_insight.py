@@ -211,10 +211,10 @@ def test_quick_gives_up_waiting_for_detail_and_skips_non_quick(tmp_path, monkeyp
     ny = lambda h, m: datetime(2026, 12, 15, h, m, tzinfo=ri.NY)
     assert len(ri.quick_check(ny(8, 37))) == 1                          # 6분 지나면 세부 항목 없이
     assert ri.quick_check(ny(8, 51)) == []                              # 20분 넘으면 안 함 (이미 했기도)
-    ism = [{"gmt": "10:00", "eventName": "ISM Manufacturing PMI", "actual": "48.2", "consensus": "49", "previous": "48.7"}]
+    ism = [{"gmt": "10:00", "eventName": "GDP", "actual": "2.1%", "consensus": "2.0%", "previous": "3.8%"}]
     import data.consensus as dc
     monkeypatch.setattr(dc, "fetch_day", lambda d: ism)
-    assert ri.quick_check(datetime(2026, 12, 15, 10, 10, tzinfo=ri.NY)) == []  # ISM은 30분 뒤 한 번에
+    assert ri.quick_check(datetime(2026, 12, 15, 10, 10, tzinfo=ri.NY)) == []  # GDP는 30분 뒤 한 번에
 
 
 def test_full_telegram_text_unchanged_without_quick():

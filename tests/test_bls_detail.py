@@ -45,3 +45,20 @@ def test_unrelated_release_returns_empty():
 def test_build_facts_includes_detail_section():
     facts = ri.build_facts(datetime(2026, 11, 13, 8, 30, tzinfo=ri.NY), [], [], detail=["CPI 세부 (10월):", "- 주거비: +0.3%"])
     assert "세부 항목 (BLS·BEA 공식):" in facts and "- 주거비: +0.3%" in facts
+
+
+def test_jolts_lines():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from data import bls_detail as bd
+    v = lambda a, b: {(2026, 9): a, (2026, 10): b}
+    data = {"JTS000000000000000JOL": v(7525.0, 7739.0), "JTS000000000000000JOR": v(4.5, 4.6),
+            "JTS000000000000000QUL": v(3434.0, 3300.0), "JTS000000000000000QUR": v(2.2, 2.1),
+            "LNS13000000": {(2026, 9): 7109.0, (2026, 10): 7068.0, (2026, 11): 6868.0}}
+    lines = bd.detail_lines(datetime(2026, 12, 8, 10, 0, tzinfo=ZoneInfo("America/New_York")), ["JOLTS Job Openings"],
+                            fetch=lambda ids, year: data)
+    assert lines[0] == "JOLTS 세부 (10월, 계절조정 · 지난달 → 이번 달):"
+    assert "- 자발적 퇴직: 3,434K → 3,300K (비율 2.2% → 2.1%)" in lines and "- 실업자 1명당 구인: 1.06 → 1.09" in lines
+    stale = {k: {m: x for m, x in d.items() if m <= (2026, 9)} for k, d in data.items()}
+    assert bd.detail_lines(datetime(2026, 12, 8, 10, 0, tzinfo=ZoneInfo("America/New_York")), ["JOLTS Job Openings"],
+                           fetch=lambda ids, year: stale) == []

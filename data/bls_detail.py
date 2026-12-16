@@ -1,4 +1,4 @@
-"""CPI·PPI·고용 발표의 세부 항목을 BLS 공식 API에서 받아 발표 해석(data/release_insight.py) 자료로 만든다.
+"""CPI·PPI·고용·JOLTS 발표의 세부 항목을 BLS 공식 API에서 받아 발표 해석(data/release_insight.py) 자료로 만든다.
 
 - 세부 항목은 헤드라인과 같은 시각(08:30 ET)에 BLS 데이터베이스에 함께 올라옴 → 해석(발표 30분 뒤) 때 받음
 - 시리즈 ID는 BLS catalog로 이름 확인 (2026-12-04). 모두 계절조정(SA)
@@ -30,8 +30,14 @@ HOUSEHOLD = [  # 수준 (이전 → 이번)
     ("U-6 실업률", "LNS13327709", "%"), ("주당 근로시간", "CES0500000002", "시간"),
 ]
 PAYROLL = "CES0000000001"  # 비농업 고용 수준 (수정치 계산용)
+JOLTS = [  # (이름, 수준 시리즈(천 명), 비율 시리즈(%)) — 2026-12-16 BLS API로 확인, 계절조정
+    ("구인", "JTS000000000000000JOL", "JTS000000000000000JOR"), ("채용", "JTS000000000000000HIL", "JTS000000000000000HIR"),
+    ("자발적 퇴직", "JTS000000000000000QUL", "JTS000000000000000QUR"),
+    ("해고", "JTS000000000000000LDL", "JTS000000000000000LDR"), ("민간 구인", "JTS100000000000000JOL", None),
+]
+UNEMPLOYED = "LNS13000000"  # 실업자 수 (천 명) → 실업자 1명당 구인
 KINDS = {"cpi": "cpi", "core cpi": "cpi", "ppi": "ppi", "core ppi": "ppi",
-         "nonfarm payrolls": "jobs", "unemployment rate": "jobs"}
+         "nonfarm payrolls": "jobs", "unemployment rate": "jobs", "jolts job openings": "jolts"}
 
 
 def _shift(ym: tuple[int, int], k: int) -> tuple[int, int]:
@@ -91,6 +97,10 @@ def detail_lines(t: datetime, events: list[str], fetch=None, old_payroll=None) -
         return []
     if fetch is None:
         from data.bls import fetch
+    lines = jolts_lines(t, fetch) if "jolts" in kinds else []
+    kinds.discard("jolts")
+    if not kinds:
+        return lines
     ref = _shift((t.year, t.month), -1)
     series = {"cpi": [s for _, s in CPI], "ppi": [s for _, s in PPI],
               "jobs": [s for _, s in JOBS] + [s for _, s, _ in HOUSEHOLD] + [PAYROLL]}
@@ -98,8 +108,7 @@ def detail_lines(t: datetime, events: list[str], fetch=None, old_payroll=None) -
     data = fetch(ids, t.year)  # 작년 1월부터 → 1·2월 발표도 전년 말 값까지 있음
     probe = data.get(ids[0], {})
     if not probe or max(probe) != ref:  # 아직 이번 달 값이 안 올라옴
-        return []
-    lines = []
+        return lines
     if "cpi" in kinds:
         rows = [_pct_line(n, data.get(s, {}), ref) for n, s in CPI]
         lines += [f"CPI 세부 ({ref[1]}월, 전월비, 계절조정):"] + [r for r in rows if r]
@@ -124,3 +133,27 @@ def detail_lines(t: datetime, events: list[str], fetch=None, old_payroll=None) -
         if rev:
             lines += ["비농업 고용 수정치 (직전 발표 때 값 → 이번 수정값):"] + rev
     return lines
+
+
+def jolts_lines(t: datetime, fetch) -> list[str]:
+    """JOLTS(발표월 − 2개월 자료): 구인·채용·퇴직·해고 수준과 비율, 실업자 1명당 구인. 아직 미갱신이면 빈 목록."""
+    ref = _shift((t.year, t.month), -2)
+    ids = sorted({s for _, a, b in JOLTS for s in (a, b) if s} | {UNEMPLOYED})
+    data = fetch(ids, t.year - (1 if t.month <= 2 else 0))
+    probe = data.get(JOLTS[0][1], {})
+    if not probe or max(probe) != ref:
+        return []
+    p = _shift(ref, -1)
+    out = [f"JOLTS 세부 ({ref[1]}월, 계절조정 · 지난달 → 이번 달):"]
+    for name, lvl, rate in JOLTS:
+        v, r = data.get(lvl, {}), data.get(rate, {}) if rate else {}
+        if ref not in v or p not in v:
+            continue
+        line = f"- {name}: {v[p]:,.0f}K → {v[ref]:,.0f}K"
+        if ref in r and p in r:
+            line += f" (비율 {r[p]:.1f}% → {r[ref]:.1f}%)"
+        out.append(line)
+    u, o = data.get(UNEMPLOYED, {}), data.get(JOLTS[0][1], {})
+    if all(m in u and m in o for m in (ref, p)):
+        out.append(f"- 실업자 1명당 구인: {o[p] / u[p]:.2f} → {o[ref] / u[ref]:.2f}")
+    return out if len(out) > 1 else []

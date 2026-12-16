@@ -5,8 +5,8 @@
 2. 발표 30분 뒤가 지나면 한 번만 실행: 숫자(실제·예상·이전, FRED 최근 추이)와
    발표 전후 30분 시장 반응(2년물·10년물 금리·달러·S&P/나스닥 선물)을 코드가 계산해 넘긴다
 3. claude -p 가 4줄(결과·의미·연준/금리 함의·시장 반응/다음 확인)로 해석 ("~음/~함" 체)
-   ※ CPI·PPI·고용·PCE는 ⚡속보 바로 뒤(flash.py, 1분마다) quick_check가 숫자·세부 항목만으로 결론·의미·연준·금리를
-     먼저 보내고(stage=quick), 30분 뒤에는 시장 반응(금리·달러·선물·FedWatch)만 해석해 같은 기록에 합침(stage=full)
+   ※ CPI·PPI·고용·PCE·소매판매·JOLTS·ISM은 ⚡속보 바로 뒤(flash.py, 1분마다) quick_check가 숫자·세부 항목만으로 결론·의미·연준·금리를
+     먼저 보내고(stage=quick) — 소매판매·JOLTS·ISM도 같은 방식, 30분 뒤에는 시장 반응(금리·달러·선물·FedWatch)만 해석해 같은 기록에 합침(stage=full)
 4. 응답 속 숫자가 입력에 없는 숫자면 한 번 다시 요청, 그래도 있으면 그 문장을 뺀다
 5. .cache/release_insights.json 에 저장(화면), collected/release_insights.jsonl 에 누적, 텔레그램 전송
 6. 그날 미 동부 16:20 이후 장 마감까지 반응을 계산해 한 줄 덧붙임 (🔔 장 마감 반응)
@@ -61,7 +61,8 @@ _RULES = """규칙
 _CONTRA = """- 시장 반응이 숫자의 직관과 반대면(예: 예상보다 높은 물가에 금리 하락) 그 점을 짚는다. 단정하지 말고 "~로 해석됨" 정도로."""
 _MEANING = """- meaning: 의미 — 추세(최근 몇 달 흐름, 근원 vs 헤드라인)에서 어떤 신호인지. 입력에 '세부 항목'이 있으면
   헤드라인을 움직인 항목을 근거로 짚는다 (CPI: 주거비·슈퍼코어·상품, PPI: 서비스·유통 마진, 고용: 업종 쏠림·수정치·참가율,
-  PCE: 슈퍼코어·서비스·실질 소비·저축률).
+  PCE: 슈퍼코어·서비스·실질 소비·저축률, 소매판매: 컨트롤 그룹·주유소(유가 효과)·자동차·온라인·음식점,
+  JOLTS: 자발적 퇴직률(임금 압력)·채용·해고·실업자 1명당 구인, ISM: 신규주문·고용·가격·공급업체 배송).
   세부 항목을 전부 나열하지 말고 결론을 바꾸는 1~2개만"""
 _FEDWATCH = """입력에 'FOMC 회의별 확률 변화'가 있으면
   그 숫자(예: "1월 인상 확률 67% → 70%")를 근거로 쓴다. 변화가 0~2%p면 "확률은 거의 그대로"처럼 짧게"""
@@ -217,10 +218,10 @@ def fed_reaction(t: datetime, after: datetime) -> list[str]:
 
 
 def detail_reaction(t: datetime, rows: list[dict]) -> list[str]:
-    """CPI·PPI·고용(BLS)·PCE(BEA) 세부 항목. 실패한 쪽은 빠짐 → 헤드라인만으로 해석."""
+    """CPI·PPI·고용·JOLTS(BLS)·PCE(BEA)·소매판매(Census)·ISM 하위지수 세부 항목. 실패한 쪽은 빠짐 → 헤드라인만으로 해석."""
     import importlib
     events, out = [r["eventName"] for r in rows], []
-    for mod in ("data.bls_detail", "data.bea_detail"):
+    for mod in ("data.bls_detail", "data.bea_detail", "data.census", "data.ism"):
         try:
             out += importlib.import_module(mod).detail_lines(t, events)
         except Exception:
@@ -446,9 +447,10 @@ def quick_text(ins: dict) -> str:
 
 
 # ── 발표 즉시 해석 (flash.py가 1분마다, ⚡속보 바로 뒤) ─────────────
-# 세부 항목(BLS·BEA)이 있는 지표만 — 나머지는 30분 뒤 한 번에 해석
+# 세부 항목(BLS·BEA·Census·ISM)이 있는 지표만 — 나머지(GDP 등)는 30분 뒤 한 번에 해석
 QUICK = {"cpi", "core cpi", "ppi", "core ppi", "nonfarm payrolls", "unemployment rate", "pce price index",
-         "core pce price index"}
+         "core pce price index", "retail sales", "jolts job openings", "ism manufacturing pmi",
+         "ism non-manufacturing pmi", "ism services pmi"}
 QUICK_DETAIL_WAIT = timedelta(minutes=6)  # 세부 항목·같은 시각 지표가 아직이면 이때까지 기다림, 그 뒤엔 있는 것만으로
 QUICK_GIVE_UP = timedelta(minutes=20)     # 이보다 늦으면(맥이 잠들었다 깸) 즉시 해석 없이 30분 해석이 전부 맡음
 

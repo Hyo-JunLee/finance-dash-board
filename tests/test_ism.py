@@ -33,3 +33,24 @@ def test_fill_checks_month_and_window(tmp_path, monkeypatch):
 def test_parse_tolerates_mojibake():
     assert ism.parse("Manufacturing PMIÂ® at 55.4%; November 2026 ISMÂ® Manufacturing PMIÂ® Report") == \
         {"Manufacturing|2026-11": "55.4"}
+
+
+def test_glance_sub_indexes():
+    from pathlib import Path
+    here = Path(__file__).parent
+    m = ism.glance((here / "fixtures_ism_mfg_2026-11.html").read_text(), "Manufacturing")
+    s = ism.glance((here / "fixtures_ism_svc_2026-11.html").read_text(), "Services")
+    assert m[:3] == [("PMI", 55.4, 55.5), ("신규주문", 56.9, 55.5), ("생산", 54.8, 59.0)] and ("가격", 70.2, 75.2) in m
+    assert s[:3] == [("PMI", 55.8, 54.5), ("사업활동", 59.4, 53.8), ("신규주문", 61.9, 55.9)] and ("고용", 48.9, 51.4) in s
+
+
+def test_detail_lines_finds_this_month_article():
+    from datetime import datetime
+    from pathlib import Path
+    body = (Path(__file__).parent / "fixtures_ism_svc_2026-11.html").read_text()
+    news = '<a href="/news-releases/services-pmi-at-55-8-november-2026-ism-services-pmi-report-302955892.html">x</a>'
+    pages = {ism.NEWSROOM: news}
+    get = lambda u: pages.get(u, body)
+    lines = ism.detail_lines(datetime(2026, 12, 3, 10, 0, tzinfo=ism.NY), ["ISM Services PMI"], fetch=get)
+    assert lines[0].startswith("ISM 서비스업 하위지수 (11월") and "- 신규주문: 61.9 (55.9)" in lines
+    assert ism.detail_lines(datetime(2027, 1, 6, 10, 0, tzinfo=ism.NY), ["ISM Services PMI"], fetch=get) == []  # 12월분 아직

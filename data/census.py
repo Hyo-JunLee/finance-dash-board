@@ -194,3 +194,42 @@ def fill_nasdaq_rows(release_day: date, rows: list[dict], now: datetime, fetch=N
             kinds.sort(key=lambda k: abs(parse_value(have[k]) - ref_v))
         x["actual"], x["source"] = have[kinds[0]], "Census"
     return rows
+
+
+# ── 발표 즉시 해석용 세부 항목 (data/release_insight.detail_reaction) ──────────
+SECTORS = {"441": "자동차·부품", "442": "가구", "443": "전자·가전", "444": "건축자재", "445": "식음료품점",
+           "446": "건강·개인용품", "447": "주유소", "448": "의류", "451": "스포츠·취미·서적", "452": "종합소매",
+           "453": "기타 소매", "454": "무점포(온라인)", "722": "음식점·주점"}
+
+
+def sector_lines(data: bytes) -> list[str]:
+    """엑셀 Table 2 → 업종별 '- 이름: 이번 달 (지난달)' 전월비 줄 (계절조정)."""
+    import io
+
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    out, pending = [], None
+    for r in wb["Table 2."].iter_rows(values_only=True):
+        code = str(r[0] or "").strip()
+        nums = [c for c in (r[2], r[4]) if isinstance(c, (int, float))] if len(r) > 4 else []
+        if code in SECTORS:
+            pending = code
+        if pending and len(nums) == 2 and (code == pending or not code):  # 이름이 두 줄이면 값은 다음 줄
+            out.append(f"- {SECTORS[pending]}: {nums[0] + 0.0:+.1f}% ({nums[1] + 0.0:+.1f}%)")
+            pending = None
+    return out
+
+
+def detail_lines(t: datetime, events: list[str], fetch_xlsx=None) -> list[str]:
+    """소매판매 발표 → 근원·컨트롤 그룹 + 업종별 전월비 줄. 이번 달 표가 아직이면 빈 목록."""
+    if not any(e.strip().lower() in KINDS for e in events):
+        return []
+    data = fetch_xlsx() if fetch_xlsx else _get(XLSX)
+    x = parse_xlsx(data)
+    ref = (t.year, t.month - 1) if t.month > 1 else (t.year - 1, 12)
+    if not x or x["ref"] != f"{ref[0]}-{ref[1]:02d}":
+        return []
+    names = [("m/m", "전체"), ("core", "자동차 제외(근원)"), ("ex_auto_gas", "자동차·휘발유 제외"),
+             ("control", "컨트롤 그룹(GDP 소비 계산에 쓰임)")]
+    lines = [f"소매판매 세부 ({ref[1]}월, 전월비, 계절조정):"] + [f"- {ko}: {x[k]}" for k, ko in names if k in x]
+    return lines + ["업종별 전월비 (이번 달 (지난달 수정치)):"] + sector_lines(data)
