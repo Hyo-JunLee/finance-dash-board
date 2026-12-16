@@ -520,7 +520,12 @@ SPEECH_SYSTEM = """너는 미국 연준을 담당하는 채권 이코노미스�
 - policy_relevant, stance, topics
 - summary: 2~4개, 각 1문장 — 연사의 핵심 주장과 그 근거
 - implication: 다음 FOMC 결정·금리 경로에 주는 함의 1~2문장 (투표권·직책의 무게도 고려, 단정 금지)
-- quotes, speaker_name_ko"""
+- quotes, speaker_name_ko
+- points: 텔레그램용 요점 4~8개 (통화정책 내용이 적으면 빈 목록). 원문 흐름 순서대로, 각 항목 1~2문장.
+  연사의 말을 전하는 간접화법으로 "~라고 함", "~고 봄", "~고 평가함", "~라고 강조함"처럼 끝내고 마침표는 찍지 않는다.
+  인상적인 표현은 한국어로 옮겨 큰따옴표로 인용한다 (예: 성장은 견고하지만 "문제는 인플레이션"이라고 함).
+  연사가 든 근거·수치·사례를 구체적으로 담고, 한 항목에 관련된 주장 두 개까지 묶어도 된다. 함의·평가는 넣지 않는다.
+  예: - 이전의 양호한 물가 지표는 일시적이었다고 봄. 서비스 인플레이션이 공급 충격형에서 과잉수요형으로 바뀌고 있어 우려스럽다고 함"""
 SPEECH_SCHEMA = {
     "type": "object",
     "properties": {
@@ -536,9 +541,10 @@ SPEECH_SCHEMA = {
         "quotes": {"type": "array", "items": {"type": "object", "properties": {
             "en": {"type": "string"}, "ko": {"type": "string"}}, "required": ["en", "ko"], "additionalProperties": False}},
         "speaker_name_ko": {"type": "string"},
+        "points": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["headline", "policy_relevant", "stance", "topics", "summary", "implication", "quotes",
-                 "speaker_name_ko"], "additionalProperties": False,
+                 "speaker_name_ko", "points"], "additionalProperties": False,
 }
 TOPIC_TONE = {1: "매파", 0: "중립", -1: "비둘기"}
 STANCE_LABEL = {2: "강한 매파", 1: "다소 매파", 0: "중립", -1: "다소 비둘기파", -2: "강한 비둘기파"}
@@ -573,6 +579,9 @@ def analyze_speech(item: dict) -> dict:
         bad = unknown_numbers(t, src)
         return drop_sentences(t, bad) if bad else t
     data["summary"] = [x for x in (clean(t) for t in data["summary"]) if x]
+    # 요점은 2문장을 묶어 써서 한 문장만 빼면 주어가 사라짐 → 원문에 없는 숫자가 있으면 항목째 뺌
+    data["points"] = [t.strip().removeprefix("- ").rstrip(".") for t in data.get("points", [])
+                      if t.strip() and not unknown_numbers(t, src)]
     data["implication"] = clean(data["implication"])
     for tp in data["topics"]:
         tp["view"] = clean(tp["view"])
@@ -590,25 +599,26 @@ def load_speeches() -> list[dict]:
     return _load(SPEECH_STORE, [])
 
 
-def speech_telegram(s: dict) -> str:
+def speech_title(s: dict) -> str:
+    """'굴스비 시카고 연은 총재 연설' · '월러 이사 연설' · '보먼 감독 담당 부의장 증언'."""
     who = s.get("speaker_ko") or s["speaker"]
-    if not s["policy_relevant"]:
+    venue = s.get("venue", "") if s.get("bank") else ""
+    if venue and who.startswith(venue + " "):  # 저장 형식 '시카고 연은 굴스비 총재' → '굴스비 시카고 연은 총재'
+        name, _, role = who.removeprefix(venue + " ").partition(" ")
+        who = f"{name} {venue} {role}".strip()
+    return f"{who} {s['kind']}"
+
+
+def speech_telegram(s: dict) -> str:
+    """■ 연사 직책 연설 · 성향 점수 + '- 요점' 목록 (간접화법). 요점이 없는 예전 기록은 핵심 요약으로."""
+    points = s.get("points") or s.get("summary") or [s["headline"]]
+    if not s.get("policy_relevant"):
         stance = " · 통화정책 내용 적음"
     elif s.get("stance_unverified"):
         stance = " · 판정 보류"
     else:
         stance = f" · {STANCE_LABEL[s['stance']]} ({s['stance']:+d})"
-    lines = [f"🗣️ {who} {s['kind']}{stance}", s["headline"], ""]
-    lines += ["📌 핵심"] + [f"• {x}" for x in s["summary"]]
-    if s["topics"]:
-        lines += ["", "🧭 주제별"] + [f"• {t['topic']}({TOPIC_TONE[max(-1, min(1, t['stance']))]}) {t['view']}"
-                                      for t in s["topics"]]
-    if s["quotes"]:
-        q = s["quotes"][0]
-        lines += ["", f"💬 {q['ko']}", f"   “{q['en']}”"]
-    if s.get("implication"):
-        lines += ["", f"📈 함의: {s['implication']}"]
-    return "\n".join(lines)
+    return f"<b>■ {html.escape(speech_title(s), False)}{stance}</b>\n\n" + "\n".join(f"- {html.escape(x, False)}" for x in points)
 
 
 def check_speeches(send=None, log=None, max_new: int = 2, channel=None) -> list[dict]:
@@ -630,9 +640,9 @@ def check_speeches(send=None, log=None, max_new: int = 2, channel=None) -> list[
         if log:
             log.info(f"[연준 발언] {s.get('speaker_ko') or s['speaker']} · 정책 관련 {s['policy_relevant']} · 점수 {s['stance']}")
         if send and s["policy_relevant"]:
-            send(speech_telegram(s) + (f"\n🔗 {s['link']}"))
+            send(speech_telegram(s) + f"\n\n🔗 {html.escape(s['link'])}")
         if channel and s["policy_relevant"]:
-            channel(speech_telegram(s) + f"\n🔗 {s['link']}")
+            channel(speech_telegram(s) + f"\n\n🔗 {html.escape(s['link'])}")
     return done
 
 
