@@ -40,10 +40,10 @@ def fetch_day(release_day: date) -> list[dict]:
     실제치를 원 발표처 값으로 채운다 (data/bls.py·data/ism.py — Nasdaq 게시가 30분 넘게 늦는 경우가 있음)."""
     rows = _fetch_day_nasdaq(release_day)
     now = datetime.now(ZoneInfo("America/New_York"))
-    from data import adp, bea, bls, census, claims, fed_rate, ism, umich  # PCE·GDP는 BEA, 소매판매는 Census, ISM PMI는 ISM 보도자료, 미시간대는 홈페이지, 기준금리는 연준 성명서
+    from data import adp, bea, bls, census, claims, fed_rate, fjuice, ism, umich  # PCE·GDP는 BEA, 소매판매는 Census, ISM PMI는 ISM 보도자료, 미시간대는 홈페이지, 기준금리는 연준 성명서
     for fill in (bls.fill_nasdaq_rows, bea.fill_nasdaq_rows, census.fill_nasdaq_rows, ism.fill_nasdaq_rows,
                  adp.fill_nasdaq_rows, adp.fill_weekly_rows, umich.fill_nasdaq_rows, fed_rate.fill_nasdaq_rows,
-                 claims.fill_nasdaq_rows):
+                 claims.fill_nasdaq_rows, fjuice.fill_nasdaq_rows):  # S&P PMI는 FinancialJuice 텔레그램 (공식 사이트 WAF)
         try:
             rows = fill(release_day, rows, now)
         except Exception:

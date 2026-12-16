@@ -23,7 +23,7 @@ WARN_AFTER = timedelta(minutes=10)  # 발표 후 이만큼 지나도 실제치�
 # 지표 → (원 발표처, 그 수집 모듈) — 경고에 '어디서 못 받았는지'와 그 모듈의 최근 오류를 붙임
 SOURCE = [("retail", "Census", "census"), ("ism", "ISM 보도자료", "ism"), ("adp employment change weekly", "ADP 자료실", "adp"),
           ("adp", "ADP 보도자료", "adp"), ("jobless", "FRED", "claims"), ("michigan", "미시간대", "umich"),
-          ("pce", "BEA", "bea"), ("gdp", "BEA", "bea"), ("s&p global", "Nasdaq만 (직접 소스 없음)", None)]
+          ("pce", "BEA", "bea"), ("gdp", "BEA", "bea"), ("s&p global", "FinancialJuice 텔레그램 (S&P 공식 사이트는 WAF 차단)", "fjuice")]
 NAME_KO = {
     "cpi": "CPI", "core cpi": "근원 CPI", "pce price index": "PCE 물가", "core pce price index": "근원 PCE 물가",
     "nonfarm payrolls": "비농업 고용", "unemployment rate": "실업률", "gdp": "GDP", "retail sales": "소매판매",
