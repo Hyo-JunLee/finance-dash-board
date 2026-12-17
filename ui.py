@@ -172,6 +172,26 @@ def bar_chart(s, title: str | None = None, unit: str = "", height: int = 280, de
     return _base_layout(fig, title, unit, height, legend=False)
 
 
+def corridor_chart(df, title: str | None = None, height: int = 340):
+    """단기자금 금리 회랑: 기준금리 범위(음영) + IORB·역레포 금리(점선) + EFFR·SOFR·TGCR·SOFR 99%(실선)."""
+    import plotly.graph_objects as go
+
+    fig = go.Figure()
+    fig.add_scatter(x=df.index, y=df["하단"], mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip")
+    fig.add_scatter(x=df.index, y=df["상단"], mode="lines", line=dict(width=0), fill="tonexty",
+                    fillcolor="rgba(150,150,150,0.15)", name="기준금리 범위", hoverinfo="skip")
+    styles = {"IORB": dict(color=_MUTED, width=1.5, dash="dash"), "역레포 금리": dict(color=_MUTED, width=1.2, dash="dot"),
+              "EFFR": dict(color=SERIES_COLORS[0], width=2), "SOFR": dict(color=SERIES_COLORS[1], width=2),
+              "TGCR": dict(color=SERIES_COLORS[2], width=1.3), "SOFR 99%": dict(color=SERIES_COLORS[3], width=1.2)}
+    for name, line in styles.items():
+        if name in df:
+            s = df[name].dropna()
+            fig.add_scatter(x=s.index, y=s.values, name=name, mode="lines", line=line, hovertemplate="%{y:.2f}%")
+    fig = _base_layout(fig, title, "%", height, legend=True)
+    return fig.update_layout(legend=dict(orientation="h", yanchor="top", y=-0.2, xanchor="left", x=0),
+                             margin=dict(t=32 if title else 8, b=72), hovermode="x unified")
+
+
 def curve_chart(df, title: str | None = None, height: int = 300):
     """수익률 곡선: 행=만기(범주), 열=시점."""
     import plotly.graph_objects as go

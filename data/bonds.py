@@ -240,6 +240,35 @@ def _grade(r: dict) -> str:
 
 
 # ── 4. 연준 유동성 ───────────────────────────────────
+MM_SERIES = {"상단": "DFEDTARU", "하단": "DFEDTARL", "IORB": "IORB", "역레포 금리": "RRPONTSYAWARD",
+             "EFFR": "EFFR", "SOFR": "SOFR", "TGCR": "TGCRRATE", "SOFR 99%": "SOFR99"}
+POLICY = ("상단", "하단", "IORB", "역레포 금리")  # 정책 금리 = 다음 변경까지 유지 → 빈 날은 앞 값으로
+
+
+@st.cache_data(ttl=config.TTL_MACRO, show_spinner=False)
+def money_market(years: int = 3) -> pd.DataFrame:
+    """단기자금 금리 회랑 (%, 일별): 기준금리 상·하단, IORB, 역레포 금리, EFFR, SOFR, TGCR(삼자 레포), SOFR 99퍼센타일.
+    시장 금리(EFFR·SOFR 등)가 하나라도 있는 날만. FRED (SOFR·EFFR은 다음 날 아침 공개)."""
+    df = pd.DataFrame({k: fetch_series(v) for k, v in MM_SERIES.items()})
+    df[list(POLICY)] = df[list(POLICY)].ffill()
+    df = df.dropna(subset=["SOFR", "EFFR"], how="all")
+    return df[df.index >= pd.Timestamp.now() - pd.DateOffset(years=years)]
+
+
+def funding_spreads(df: pd.DataFrame) -> pd.DataFrame:
+    """IORB 대비 스프레드(bp): 최근 · 1주 전 · 1개월 전 (각 시점 이전 마지막 값)."""
+    rows = []
+    last = df.index[-1]
+    for name in ("SOFR", "EFFR", "TGCR", "SOFR 99%"):
+        s = ((df[name] - df["IORB"]) * 100).dropna()
+        if s.empty:
+            continue
+        at = lambda d: s[s.index <= d].iloc[-1] if (s.index <= d).any() else float("nan")
+        rows.append({"스프레드": f"{name} − IORB", "최근": s.iloc[-1], "1주 전": at(last - pd.Timedelta(days=7)),
+                     "1개월 전": at(last - pd.DateOffset(months=1)), "1년 최고": s[s.index >= last - pd.DateOffset(years=1)].max()})
+    return pd.DataFrame(rows)
+
+
 @st.cache_data(ttl=config.TTL_MACRO, show_spinner=False)
 def fed_liquidity(years: int = 5) -> pd.DataFrame:
     """주간(수요일) 기준, 단위 $bn. 순유동성 = 연준 자산 − 재무부 계좌(TGA) − 역레포(RRP)."""

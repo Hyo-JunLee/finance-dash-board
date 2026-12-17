@@ -17,7 +17,7 @@ from data.macro import yahoo
 from data.market import card_context, fmt_asof, get_snapshot
 from data.rates import NOMINAL, get_treasury_curve
 from data.intraday import session_bounds
-from ui import CONTEXT_CSS, DOWN_COLOR, SERIES_COLORS, UP_COLOR, how_to_read, render_bond_briefs, _base_layout, curve_chart, kpi, line_chart, rate_card, returns_bar, show_chart
+from ui import CONTEXT_CSS, DOWN_COLOR, SERIES_COLORS, UP_COLOR, how_to_read, render_bond_briefs, _base_layout, corridor_chart, curve_chart, kpi, line_chart, rate_card, returns_bar, show_chart
 
 st.title("채권")
 _h1, _h2 = st.columns([6, 1], vertical_alignment="bottom")
@@ -602,7 +602,7 @@ def _fomc_event() -> None:
             st.dataframe(avg.style.format("{:+.1f}", na_rep="-"), width="stretch")
 
 
-tabs = st.tabs(["🧩 곡선 분해", "↕️ 곡선 움직임", "🏛️ FOMC 전후", "🌍 글로벌 금리", "🏦 국채 입찰", "💧 연준 유동성", "🇰🇷 한국 국채"])
+tabs = st.tabs(["🧩 곡선 분해", "↕️ 곡선 움직임", "🏛️ FOMC 전후", "🌍 글로벌 금리", "🏦 국채 입찰", "💧 유동성·단기자금", "🇰🇷 한국 국채"])
 
 # ── 1. 곡선 분해 ─────────────────────────────────────
 with tabs[0]:
@@ -882,6 +882,38 @@ with tabs[4]:
 
 # ── 4. 연준 유동성 ───────────────────────────────────
 with tabs[5]:
+    # 단기자금 금리 회랑: 경색은 SOFR(특히 99퍼센타일)가 IORB 위로 튀는 것으로 먼저 보임
+    st.markdown("##### 단기자금 금리")
+    mm_span = {"3개월": 0.25, "1년": 1, "3년": 3}[st.segmented_control("기간", ["3개월", "1년", "3년"], default="1년",
+                                                                       key="mm_span") or "1년"]
+    try:
+        mm = b.money_market()
+    except Exception:
+        mm = None
+    if mm is None or mm.empty:
+        st.caption("단기자금 금리: FRED 조회 실패")
+    else:
+        mm_d = mm[mm.index >= mm.index[-1] - pd.DateOffset(months=round(mm_span * 12))]
+        l, r = st.columns([3, 2], gap="large")
+        with l:
+            show_chart(corridor_chart(mm_d, "기준금리 범위와 단기자금 금리 (%)"))
+        with r:
+            sp = b.funding_spreads(mm)
+            st.markdown("###### IORB 대비 (bp)")
+            hot = lambda v: f"color: {UP_COLOR}" if v > 0 else ""  # IORB 위 = 자금이 빠듯함
+            st.dataframe(sp.style.map(hot, subset=["최근", "1주 전", "1개월 전", "1년 최고"])
+                         .format("{:+.0f}", subset=["최근", "1주 전", "1개월 전", "1년 최고"]),
+                         hide_index=True, width="stretch",
+                         column_config={"스프레드": st.column_config.TextColumn(width=120)})
+            st.caption(f"기준: {mm.index[-1]:%Y-%m-%d} (FRED, SOFR·EFFR은 다음 날 아침 공개) · "
+                       f"기준금리 {mm['하단'].iloc[-1]:.2f}~{mm['상단'].iloc[-1]:.2f}% · IORB {mm['IORB'].iloc[-1]:.2f}%")
+        how_to_read("**회랑**: 기준금리 범위(음영) 안에서 IORB(지급준비금 이자, 점선)가 사실상 천장, 역레포 금리(점선)가 바닥",
+                    "**SOFR**(국채 담보 익일물 레포)·**TGCR**(삼자 레포)가 IORB 위로 올라가면 레포 자금이 빠듯하다는 뜻 · "
+                    "**SOFR 99%**(거래 상위 1% 금리)가 먼저 튀는 경우가 많음",
+                    "**EFFR**(은행 간 무담보 익일물)까지 IORB에 붙으면 지급준비금이 부족해지는 신호 (2019년 9월 레포 사태)",
+                    "분기 말·월말·국채 결제일엔 일시적으로 튀는 게 보통 → 며칠 이어지는지가 중요")
+    st.divider()
+
     liq = b.fed_liquidity()
     last, prev = liq.iloc[-1], liq.iloc[-2]
     cols = st.columns(5)
