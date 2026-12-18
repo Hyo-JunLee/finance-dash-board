@@ -108,3 +108,24 @@ def test_pick_latest_morning_falls_back_to_previous_day():
              _post("★ 주식 마감 시황 (11/25)\n- KOSPI\n- 마감", "2026-11-25 15:46", 3)]
     day, cards = pick_latest(posts, "아침", ("채권", "주식", "환율"))   # 11/25 아침 글 없음 → 11/24
     assert day == date(2026, 11, 24) and list(cards) == ["채권", "주식"]
+
+
+def test_posts_since_saves_and_falls_back(tmp_path):
+    import pandas as pd
+    import pytest
+
+    from data import morning_brief as mb
+    path = tmp_path / "posts.json"
+    now = pd.Timestamp.now().floor("min")
+    posts = [{"handle": "h", "time": now, "text": "★ 채권 아침 시황 (1/1)\n- a  b\n- c", "link": "https://t.me/h/2"},
+             {"handle": "h", "time": now - pd.Timedelta(days=20), "text": "old", "link": "https://t.me/h/1"}]
+    got, saved = mb.posts_since("h", now - pd.Timedelta(days=30), fetch=lambda *a, **k: posts, path=path)
+    assert got == posts and saved is None
+
+    def down(*a, **k):
+        raise ConnectionError("No route to host")
+    got, saved = mb.posts_since("h", now - pd.Timedelta(hours=1), fetch=down, path=path)
+    assert [p["link"] for p in got] == ["https://t.me/h/2"] and got[0]["time"] == now  # 8일 지난 글은 저장 안 함
+    assert "No route" in saved and "저장본" in mb.saved_note({"saved": saved})
+    with pytest.raises(ConnectionError):
+        mb.posts_since("h", now + pd.Timedelta(hours=1), fetch=down, path=path)

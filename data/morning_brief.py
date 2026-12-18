@@ -9,14 +9,59 @@
 - 채권 맨 위: 미 국채 = 한화 ★ 채권 아침 시황(토·일은 @ehdwl FICC '국채금리' 문단), 국고채 = 한화 ★ 채권 마감 시황
 
 화면을 열 때 채널을 직접 읽고 10분간 캐시한다 → 정해진 실행 시각이나 맥 잠자기와 무관.
+읽은 글은 채널별로 디스크(.cache/morning_posts_<채널>.json, 8일치)에 저장 → t.me가 막힌 망(학교·회사 와이파이 등)이나
+일시 장애 때는 저장본으로 카드를 그리고 결과에 'saved'(실패 사유)를 담아 화면에 표시한다.
 """
+import json
 import re
 from datetime import date, datetime, timedelta
 
 import pandas as pd
 import streamlit as st
 
+import config
 from data.telegram import fetch_since
+
+KEEP_DAYS = 8
+
+
+def _store(handle: str):
+    return config.CACHE_DIR / f"morning_posts_{handle}.json"
+
+
+def _load_saved(handle: str, path=None) -> list[dict]:
+    try:
+        rows = json.loads((path or _store(handle)).read_text())
+    except (FileNotFoundError, ValueError):
+        return []
+    return [{**r, "time": pd.Timestamp(r["time"])} for r in rows]
+
+
+def posts_since(handle: str, since: pd.Timestamp, max_pages: int = 4, fetch=None, path=None) -> tuple[list[dict], str | None]:
+    """(since 이후 글, 저장본을 쓴 경우 실패 사유). 읽으면 저장본에 합쳐 두고, 못 읽으면 저장본에서 꺼낸다.
+    저장본에도 없으면 예외를 그대로 올린다."""
+    path = path or _store(handle)
+    try:
+        posts = (fetch or fetch_since)(handle, since, max_pages=max_pages)
+    except Exception as e:
+        saved = [p for p in _load_saved(handle, path) if p["time"] >= since]
+        if not saved:
+            raise
+        return sorted(saved, key=lambda p: p["time"], reverse=True), f"{type(e).__name__}: {e}"
+    try:
+        merged = {p["link"]: p for p in _load_saved(handle, path)}
+        merged.update({p["link"]: p for p in posts})
+        cut = pd.Timestamp.now() - pd.Timedelta(days=KEEP_DAYS)
+        keep = sorted((p for p in merged.values() if p["time"] >= cut), key=lambda p: p["time"], reverse=True)
+        path.write_text(json.dumps([{**p, "time": p["time"].isoformat()} for p in keep], ensure_ascii=False))
+    except Exception:
+        pass  # 저장 실패는 화면에 영향 없음
+    return posts, None
+
+
+def saved_note(res: dict) -> str:
+    """저장본을 보여 줄 때 캡션에 붙일 한 줄."""
+    return f" · :orange[채널 읽기 실패 → 저장본 표시 ({res['saved'][:60]})]" if res.get("saved") else ""
 
 HANWHA = "hanwhastrategy"
 HANWHA_KINDS = ("채권", "주식", "환율")
@@ -122,8 +167,10 @@ def load_brief(kind: str, day: date) -> dict:
     since = pd.Timestamp(day)
     try:
         if kind == "hanwha":
-            return {"kind": kind, "day": day, "cards": pick_hanwha(fetch_since(HANWHA, since), day)}
-        return {"kind": kind, "day": day, "ficc": pick_ficc(fetch_since(FICC_CHANNEL, since, max_pages=2), day)}
+            posts, saved = posts_since(HANWHA, since)
+            return {"kind": kind, "day": day, "cards": pick_hanwha(posts, day), "saved": saved}
+        posts, saved = posts_since(FICC_CHANNEL, since, max_pages=2)
+        return {"kind": kind, "day": day, "ficc": pick_ficc(posts, day), "saved": saved}
     except Exception as e:
         return {"kind": kind, "day": day, "error": str(e)}
 
@@ -132,9 +179,9 @@ def load_brief(kind: str, day: date) -> dict:
 def load_latest_morning(today: date) -> dict:
     """가장 최근 한화 ★ 아침 시황 (최근 5일 안). 평일 08시 전·월요일 아침 게시 전엔 직전 거래일 것. today는 캐시 구분용."""
     try:
-        day, cards = pick_latest(fetch_since(HANWHA, pd.Timestamp(today - timedelta(days=5)), max_pages=3), "아침",
-                                 HANWHA_KINDS)
-        return {"day": day, "cards": cards}
+        posts, saved = posts_since(HANWHA, pd.Timestamp(today - timedelta(days=5)), max_pages=3)
+        day, cards = pick_latest(posts, "아침", HANWHA_KINDS)
+        return {"day": day, "cards": cards, "saved": saved}
     except Exception as e:
         return {"day": None, "cards": {}, "error": str(e)}
 
@@ -143,8 +190,9 @@ def load_latest_morning(today: date) -> dict:
 def load_closing(today: date) -> dict:
     """국내 증시 맨 위 마감 시황 (최근 5일 안에서 가장 최근 것). today는 캐시 구분용."""
     try:
-        day, cards = pick_latest_closing(fetch_since(HANWHA, pd.Timestamp(today - timedelta(days=5)), max_pages=3))
-        return {"day": day, "cards": cards}
+        posts, saved = posts_since(HANWHA, pd.Timestamp(today - timedelta(days=5)), max_pages=3)
+        day, cards = pick_latest_closing(posts)
+        return {"day": day, "cards": cards, "saved": saved}
     except Exception as e:
         return {"day": None, "cards": {}, "error": str(e)}
 

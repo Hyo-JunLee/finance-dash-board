@@ -89,13 +89,13 @@ def _esc(text: str) -> str:
 
 
 def _morning_brief() -> None:
-    from data.morning_brief import HANWHA_KINDS, load_brief, numbers_line, plan
+    from data.morning_brief import HANWHA_KINDS, load_brief, numbers_line, plan, saved_note
     kind, day = plan(datetime.now())
     brief = load_brief(kind, day)
     with st.container(border=True):
         if kind == "hanwha":
             cards = brief.get("cards") or {}
-            st.markdown(f"**☀️ 아침 시황** · {day:%m/%d} · 한화투자증권 리서치 (원문)")
+            st.markdown(f"**☀️ 아침 시황** · {day:%m/%d} · 한화투자증권 리서치 (원문)" + saved_note(brief))
             if not cards:
                 st.markdown(_esc(numbers_line()))
                 st.caption("한화 아침 시황 원문 대기 중 (보통 08:05\\~08:50 게시, 공휴일엔 없음) · 위 숫자는 대시보드 데이터"
@@ -117,7 +117,7 @@ def _morning_brief() -> None:
                     with st.expander("유가·금·원자재·농산물 더 보기"):
                         for para in f["rest"]:
                             st.markdown(f"<small>{_esc(para)}</small>", unsafe_allow_html=True)
-            st.caption(f"[원문 · {f['time']:%m/%d %H:%M}]({f['link']}) · 숫자 줄은 대시보드 데이터")
+            st.caption(f"[원문 · {f['time']:%m/%d %H:%M}]({f['link']}) · 숫자 줄은 대시보드 데이터" + saved_note(brief))
 
 
 _morning_brief()

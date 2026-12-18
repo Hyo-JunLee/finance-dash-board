@@ -7,7 +7,7 @@ import config
 from data import krx, naver_live
 from data.intraday import cnbc_intraday, kr_intraday, session_bounds
 from data.market import ALL_ITEMS, CNBC_KTB, SUMMARY_ITEMS, fmt_asof, get_snapshot
-from data.morning_brief import CLOSING_KINDS, load_closing
+from data.morning_brief import CLOSING_KINDS, load_closing, saved_note
 from ui import (CONTEXT_CSS, DOWN_COLOR, UP_COLOR, Z_ALERT, expiry_line, index_card, investor_chart, render_brief_cards,
                 returns_bar, show_chart, treemap)
 
@@ -19,7 +19,7 @@ with st.container(border=True):
     if _closing["cards"]:
         today = _closing["day"] == datetime.now().date()
         st.markdown(f"**🔔 마감 시황** · {_closing['day']:%m/%d}" + ("" if today else " :gray[(직전 거래일 · 오늘 것은 보통 15:45\\~17:10 게시)]")
-                    + " · 한화투자증권 리서치 (원문)")
+                    + " · 한화투자증권 리서치 (원문)" + saved_note(_closing))
         render_brief_cards(_closing["cards"], CLOSING_KINDS)
     else:
         st.markdown("**🔔 마감 시황**")

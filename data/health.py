@@ -234,6 +234,8 @@ def check_morning_brief(now: datetime | None = None):
     brief = load_brief(kind, day)
     if brief.get("error"):
         return _result(name, used, FAIL, "-", f"채널 읽기 실패: {brief['error'][:100]}")
+    if brief.get("saved"):
+        return _result(name, used, WARN, "-", f"채널 읽기 실패 → 저장본 표시: {brief['saved'][:100]}")
     if kind == "hanwha":
         cards = brief.get("cards") or {}
         missing = [k for k in HANWHA_KINDS if k not in cards]

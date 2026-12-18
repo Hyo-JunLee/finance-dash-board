@@ -1137,7 +1137,7 @@ def render_us_brief() -> None:
     """미국 증시 맨 위: 평일 한화 ★ 주식 아침 시황(전날 미국장), 토·일 @ehdwl '한국 증시 관련 수치'(금요일 미국장)."""
     import config
     from datetime import datetime
-    from data.morning_brief import load_brief, load_latest_morning, plan
+    from data.morning_brief import load_brief, load_latest_morning, plan, saved_note
     now = datetime.now()
     kind, day = plan(now)
     with st.container(border=True):
@@ -1150,7 +1150,7 @@ def render_us_brief() -> None:
                            + (f" · :orange[채널 읽기 실패: {m['error'][:80]}]" if m.get("error") else ""))
                 return
             st.markdown(f"**🌙 미국장 마감 시황** · {m['day']:%m/%d} 아침"
-                        + _stale_note(m["day"], now.date(), "08:05\\~08:50") + " · 한화투자증권 리서치 (원문)")
+                        + _stale_note(m["day"], now.date(), "08:05\\~08:50") + " · 한화투자증권 리서치 (원문)" + saved_note(m))
             render_brief_cards({"주식": card}, ("주식",))
             return
         f = load_brief("ficc", day).get("ficc")
@@ -1167,14 +1167,14 @@ def render_us_brief() -> None:
                 with st.expander("월요일 한국 증시 전망 더 보기"):
                     for para in eq["rest"]:
                         st.markdown(f"<small>{_brief_esc(para)}</small>", unsafe_allow_html=True)
-        st.caption(f"[원문 · {f['time']:%m/%d %H:%M}]({f['link']})")
+        st.caption(f"[원문 · {f['time']:%m/%d %H:%M}]({f['link']})" + saved_note(load_brief("ficc", day)))
 
 
 def render_bond_briefs() -> None:
     """채권 맨 위: 미 국채(한화 ★ 채권 아침 시황, 토·일은 @ehdwl FICC '국채금리' 문단) | 국고채(한화 ★ 채권 마감 시황)."""
     import config
     from datetime import datetime
-    from data.morning_brief import load_brief, load_closing, load_latest_morning, plan
+    from data.morning_brief import load_brief, load_closing, load_latest_morning, plan, saved_note
     now = datetime.now()
     kind, day = plan(now)
     with st.container(border=True):
@@ -1185,7 +1185,7 @@ def render_bond_briefs() -> None:
                 card = m["cards"].get("채권")
                 if card:
                     st.markdown(f"**🌙 미 국채 · 아침 시황** · {m['day']:%m/%d}"
-                                + _stale_note(m["day"], now.date(), "08:05\\~08:50") + " · 한화 (원문)")
+                                + _stale_note(m["day"], now.date(), "08:05\\~08:50") + " · 한화 (원문)" + saved_note(m))
                     render_brief_cards({"채권": card}, ("채권",))
                 else:
                     st.markdown("**🌙 미 국채 · 아침 시황**")
@@ -1205,7 +1205,7 @@ def render_bond_briefs() -> None:
             card = c["cards"].get("채권")
             if card:
                 st.markdown(f"**🔔 국고채 · 마감 시황** · {c['day']:%m/%d}"
-                            + _stale_note(c["day"], now.date(), "15:45\\~17:10") + " · 한화 (원문)")
+                            + _stale_note(c["day"], now.date(), "15:45\\~17:10") + " · 한화 (원문)" + saved_note(c))
                 render_brief_cards({"채권": card}, ("채권",))
             else:
                 st.markdown("**🔔 국고채 · 마감 시황**")
