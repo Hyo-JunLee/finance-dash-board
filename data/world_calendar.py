@@ -8,6 +8,7 @@
   · 금통위·수출입동향 (data/kr_calendar.upcoming) — 수출입동향은 Nasdaq에 같은 날 수출 항목이 있으면 뺌
 - 실제치: 미국은 데일리 브리핑과 같은 경로(econ_calendar.get_week_actuals — BLS·BEA 직접 + Nasdaq),
   그 밖은 Nasdaq 전 세계 일정에서 같은 나라·같은 시각(±5분) 항목을 이전치·예상치·이름으로 맞춤 (consensus.match_actual)
+  · ECB·BOE·BOJ 금리 결정은 속보(data/cb_flash)가 발표문에서 직접 받아 둔 값을 먼저 씀 (Nasdaq은 해외 실제치가 몇 시간 늦음)
 - 지표명: 미국은 econ_calendar.title_ko, 그 밖은 자주 나오는 이름만 한글로 (나머지는 원문)
 """
 import re
@@ -226,6 +227,26 @@ def kr_nasdaq_rows(start: date, fetch=None) -> list[dict]:
     return out
 
 
+# ForexFactory 결정 행 → (cb_flash 은행, 시간대, 값 키)
+CB_FF = {"Official Bank Rate": ("BOE", "Europe/London", "rate"), "Main Refinancing Rate": ("ECB", "Europe/Berlin", "mro"),
+         "Deposit Facility Rate": ("ECB", "Europe/Berlin", "rate"), "BOJ Policy Rate": ("BOJ", "Asia/Tokyo", "rate")}
+
+
+def cb_actuals(events: list[dict], state: dict) -> dict[str, str]:
+    """속보(cb_flash) 상태 파일의 결정 값 → {_key: '4.00%'} (FF 일정의 현지 날짜로 'BOE|2026-12-17' 항목을 찾음)."""
+    out = {}
+    for e in events:
+        m = CB_FF.get(e.get("title", ""))
+        if not m:
+            continue
+        bank, tz, field = m
+        day = pd.Timestamp(e["date"]).tz_convert(tz).date()
+        v = ((state.get(f"{bank}|{day.isoformat()}") or {}).get("value") or {}).get(field)
+        if isinstance(v, (int, float)):
+            out[f"{e.get('title', '')}|{e['date']}"] = f"{v:.2f}%"
+    return out
+
+
 @st.cache_data(ttl=300, show_spinner=False, max_entries=5)
 def get_world_actuals(bucket: int = 0) -> dict[str, str]:
     """이번 주 미국 외 일정 중 지난 것의 실제치 {_key: '3.7%'} (Nasdaq 전 세계 일정에서 맞춤)."""
@@ -255,6 +276,13 @@ def get_world_actuals(bucket: int = 0) -> dict[str, str]:
         mon = pd.Timestamp.now(tz="Asia/Seoul").normalize()
         mon -= pd.Timedelta(days=mon.weekday())
         out.update({r["_key"]: r["_act"] for r in kr_nasdaq_rows(mon.date()) if r["_act"]})
+    except Exception:
+        pass
+    try:  # 해외 중앙은행 결정: 속보가 발표문에서 받은 값이 Nasdaq보다 먼저·정확
+        import json
+
+        from data import cb_flash
+        out.update(cb_actuals(_load_ff_events(), json.loads(cb_flash.STATE.read_text())))
     except Exception:
         pass
     return out

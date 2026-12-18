@@ -71,3 +71,16 @@ def test_brief_rows():
     assert out["지표"].tolist() == ["🇬🇧 BOE 기준금리 (결정)", "🇰🇷 실업률"]
     assert list(out.columns) == ["일시(KST)", "지표", "중요도", "예상", "이전", "_impact", "_key"]
     assert w.brief_rows(pd.DataFrame()).empty
+
+
+def test_cb_actuals_from_flash_state():
+    ev = [{"title": "Official Bank Rate", "date": "2026-12-17T07:00:00-05:00"},
+          {"title": "Main Refinancing Rate", "date": "2026-12-17T08:15:00-05:00"},
+          {"title": "BOJ Policy Rate", "date": "2026-12-17T21:53:00-05:00"},  # 도쿄 날짜로는 12/18
+          {"title": "CPI y/y", "date": "2026-12-17T02:00:00-05:00"}]
+    state = {"last": {}, "BOE|2026-12-17": {"value": {"rate": 4.0, "dir": 0}},
+             "ECB|2026-12-17": {"value": {"rate": 2.75, "mro": 2.9}}, "BOJ|2026-12-18": {"value": {"rate": 1.5}}}
+    assert w.cb_actuals(ev, state) == {"Official Bank Rate|2026-12-17T07:00:00-05:00": "4.00%",
+                                       "Main Refinancing Rate|2026-12-17T08:15:00-05:00": "2.90%",
+                                       "BOJ Policy Rate|2026-12-17T21:53:00-05:00": "1.50%"}
+    assert w.cb_actuals(ev, {}) == {}
