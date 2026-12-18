@@ -130,7 +130,9 @@ def test_boe_window_and_line():
 
 
 def test_nasdaq_row_fomc_falls_back_to_us_calendar(tmp_path, monkeypatch):
+    from data import consensus
     monkeypatch.setattr(cb, "NASDAQ_DIR", tmp_path)
+    monkeypatch.setattr(consensus, "BACKOFF", tmp_path / "backoff.json")
 
     class Empty:
         def raise_for_status(self): pass

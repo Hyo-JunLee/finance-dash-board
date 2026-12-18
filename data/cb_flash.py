@@ -284,7 +284,7 @@ NASDAQ_ROW = {"FOMC": ("United States", "fed interest rate decision"), "ECB": ("
 
 def nasdaq_row(bank: str, day: date, now: datetime, fetch_us=None) -> dict:
     """Nasdaq 일정의 그 결정 행 {'consensus', 'previous'} (미 동부 날짜로 조회, 1시간 캐시). 실패하면 {}."""
-    from data.consensus import API, _HEADERS, parse_value
+    from data.consensus import API, nasdaq_get, parse_value
     tz = ZoneInfo(WINDOWS[bank][0])
     et_day = datetime(day.year, day.month, day.day, 12, tzinfo=tz).astimezone(NY).date()
     NASDAQ_DIR.mkdir(exist_ok=True)
@@ -293,10 +293,9 @@ def nasdaq_row(bank: str, day: date, now: datetime, fetch_us=None) -> dict:
         if path.exists() and now.timestamp() - path.stat().st_mtime < 3600:
             rows = json.loads(path.read_text())
         else:
-            r = requests.get(API, params={"date": (et_day + timedelta(days=1)).isoformat()}, headers=_HEADERS, timeout=15)
-            r.raise_for_status()
+            data = nasdaq_get(API, {"date": (et_day + timedelta(days=1)).isoformat()})
             rows = [{k: x.get(k) for k in ("country", "eventName", "consensus", "previous")}
-                    for x in (r.json().get("data") or {}).get("rows") or []
+                    for x in (data.get("data") or {}).get("rows") or []
                     if any(c in (x.get("country") or "") for c, _ in NASDAQ_ROW.values())]
             if rows:  # Nasdaq이 가끔 빈 응답 → 저장하지 않고 다음에 다시
                 path.write_text(json.dumps(rows, ensure_ascii=False))

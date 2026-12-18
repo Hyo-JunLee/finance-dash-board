@@ -7,10 +7,9 @@
 from datetime import date, timedelta
 
 import pandas as pd
-import requests
 import streamlit as st
 
-from data.consensus import _HEADERS
+from data.consensus import nasdaq_get
 from data.global_markets import KR_NAMES, STOCK_SECTOR
 
 API = "https://api.nasdaq.com/api/calendar/earnings"
@@ -47,9 +46,7 @@ def parse_rows(rows: list[dict], day: date) -> pd.DataFrame:
 def fetch_day(day: date) -> pd.DataFrame:
     if day.weekday() >= 5:
         return pd.DataFrame()
-    r = requests.get(API, params={"date": day.isoformat()}, headers=_HEADERS, timeout=15)
-    r.raise_for_status()
-    rows = ((r.json() or {}).get("data") or {}).get("rows") or []
+    rows = ((nasdaq_get(API, {"date": day.isoformat()}) or {}).get("data") or {}).get("rows") or []
     if not rows:  # 빈 응답은 캐시에 오래 남기지 않도록 예외로 (다음 조회 때 다시 시도)
         raise ValueError(f"{day} 실적 일정 빈 응답")
     return parse_rows(rows, day)

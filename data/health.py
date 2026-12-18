@@ -103,7 +103,14 @@ def check_krx():
 
 
 def check_nasdaq():
-    from data.consensus import fetch_day
+    import time as _time
+
+    from data.consensus import backoff_state, fetch_day
+    b = backoff_state()
+    if b.get("until", 0) > _time.time():
+        return _result("Nasdaq 경제 캘린더", "데일리 브리핑(예상·실제치)·매크로", FAIL if b.get("fails", 0) >= 3 else WARN, "-",
+                       f"요청 쉬는 중 ({datetime.fromtimestamp(b['until']):%H:%M}까지 · 연속 실패 {b.get('fails')}회) · "
+                       f"{b.get('error', '')[:80]}")
     d = pd.Timestamp.now(tz="America/New_York").normalize() - pd.offsets.BDay(1)
     rows = fetch_day(d.date())
     return _result("Nasdaq 경제 캘린더", "데일리 브리핑(예상·실제치)·매크로", OK if rows else WARN,

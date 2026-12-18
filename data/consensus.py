@@ -5,6 +5,9 @@
 - 'gmt' 칸은 서머타임 없이 늘 UTC−5 → fetch_day()가 뉴욕 현지 시각으로 바꿔 줌 (3~11월 +1시간)
 - 전월비·전년비가 같은 이름으로 온다 → 기준값과 가장 가까운 행을 고른다
 - 일부 실제치는 원 지수와도 맞지 않아(예: CPI 전년비) 실제치는 FRED를 쓰고 여기선 컨센서스 위주로 사용
+- 요청은 모두 nasdaq_get()을 거친다: 실패하면 모든 프로세스가 공유하는 파일(.cache/nasdaq_backoff.json)에 적고
+  30분 → 1시간 → … 최대 6시간 동안 요청하지 않는다 (2026-12-18 Akamai가 이 맥 요청을 거부 — 잦은 재시도로 차단이 길어지지 않게)
+- 갱신 주기: 오늘 미국 일정은 발표 시간대(미 동부 평일 08:10~12:30)에만 1분, 그 밖엔 15분
 """
 import json
 import re
@@ -25,6 +28,46 @@ _HEADERS = {
 }
 DISK_DIR = config.CACHE_DIR / "nasdaq"
 DISK_DIR.mkdir(exist_ok=True)
+BACKOFF = config.CACHE_DIR / "nasdaq_backoff.json"
+BACKOFF_FIRST, BACKOFF_MAX = 30 * 60, 6 * 3600
+
+
+class NasdaqBackoff(RuntimeError):
+    """최근 실패로 Nasdaq 요청을 쉬는 중."""
+
+
+def backoff_state(path=None) -> dict:
+    """{'until': epoch초, 'fails': 연속 실패 수, 'error': 마지막 오류} (없으면 {})."""
+    try:
+        return json.loads((path or BACKOFF).read_text())
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def nasdaq_get(url: str, params: dict, timeout: int = 15, get=None, path=None, now: float | None = None):
+    """api.nasdaq.com 요청 (모든 Nasdaq 호출 공용). 쉬는 중이면 NasdaqBackoff, 실패하면 쉬는 시간을 두 배로 늘린다.
+    빈 응답은 실패로 보지 않는다 (호출하는 쪽이 처리)."""
+    path, now = path or BACKOFF, time.time() if now is None else now
+    st = backoff_state(path)
+    if now < st.get("until", 0):
+        raise NasdaqBackoff(f"Nasdaq 요청 쉬는 중 ({datetime.fromtimestamp(st['until']):%H:%M}까지 · "
+                            f"연속 실패 {st.get('fails', 0)}회 · {st.get('error', '')[:80]})")
+    try:
+        r = (get or requests.get)(url, params=params, headers=_HEADERS, timeout=timeout)
+        r.raise_for_status()
+        data = r.json()
+    except Exception as e:
+        fails = st.get("fails", 0) + 1
+        wait = min(BACKOFF_FIRST * 2 ** (fails - 1), BACKOFF_MAX)
+        try:
+            path.write_text(json.dumps({"until": now + wait, "fails": fails, "error": f"{type(e).__name__}: {e}"[:300],
+                                        "since": st.get("since", now)}, ensure_ascii=False))
+        except Exception:
+            pass
+        raise
+    if st:
+        path.unlink(missing_ok=True)
+    return data
 
 _NUM = re.compile(r"^(-?[\d.]+)\s*([%KMBT]?)")
 
@@ -76,14 +119,16 @@ def _fetch_day_nasdaq_raw(release_day: date) -> list[dict]:
     cached = json.loads(path.read_text()) if path.exists() else None
     age = time.time() - path.stat().st_mtime if path.exists() else 0
     # Nasdaq이 가끔 평일을 통째로 빈 목록으로 준다(11/19·11/23 사례) → 빈 결과는 확정으로 보지 않고 30분마다 다시 받는다
-    fresh = 60 if release_day >= us_today else 300  # 오늘 발표분은 1분 (속보용)
+    from data.release_flash import in_window
+    if release_day >= us_today:  # 오늘 발표분: 발표 시간대엔 1분 (속보용), 그 밖엔 15분
+        fresh = 60 if in_window(datetime.now(ZoneInfo("America/New_York"))) else 900
+    else:
+        fresh = 300
     if cached is not None and ((settled and cached) or age < (fresh if cached or not settled else 1800)):
         return cached
     query_day = release_day + timedelta(days=1)  # API 날짜가 하루 밀려 있음
     try:
-        r = requests.get(API, params={"date": query_day.isoformat()}, headers=_HEADERS, timeout=15)
-        r.raise_for_status()
-        rows = (r.json().get("data") or {}).get("rows") or []
+        rows = (nasdaq_get(API, {"date": query_day.isoformat()}).get("data") or {}).get("rows") or []
     except Exception:
         if cached is not None:
             return cached
@@ -141,19 +186,20 @@ EST = timezone(timedelta(hours=-5))  # Nasdaq 'gmt' 원본은 서머타임 없�
 
 
 def fetch_day_world(release_day: date) -> list[dict]:
-    """Nasdaq 일정 원본 (모든 나라, release_day는 UTC−5 날짜). 지난 날짜는 디스크에 영구 저장, 그 밖엔 5분 캐시."""
+    """Nasdaq 일정 원본 (모든 나라, release_day는 UTC−5 날짜). 지난 날짜는 디스크에 영구 저장, 오늘·어제 15분, 앞으로 3시간."""
     WORLD_DIR.mkdir(exist_ok=True)
     path = WORLD_DIR / f"{release_day.isoformat()}.json"
     today = datetime.now(EST).date()
     cached = json.loads(path.read_text()) if path.exists() else None
     age = time.time() - path.stat().st_mtime if path.exists() else 0
-    if cached and (release_day < today - timedelta(days=1) or age < 300):
+    # 지난 날짜는 영구, 오늘·어제는 15분 (실제치), 앞으로 날짜는 3시간 (예상·이전만 바뀜)
+    ttl = 900 if release_day <= today else 3 * 3600
+    if cached and (release_day < today - timedelta(days=1) or age < ttl):
         return cached
     try:
-        r = requests.get(API, params={"date": (release_day + timedelta(days=1)).isoformat()}, headers=_HEADERS, timeout=15)
-        r.raise_for_status()
+        data = nasdaq_get(API, {"date": (release_day + timedelta(days=1)).isoformat()})
         rows = [{k: x.get(k) for k in ("gmt", "country", "eventName", "actual", "consensus", "previous")}
-                for x in (r.json().get("data") or {}).get("rows") or []]
+                for x in (data.get("data") or {}).get("rows") or []]
     except Exception:
         if cached is not None:
             return cached
