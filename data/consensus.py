@@ -7,6 +7,8 @@
 - 일부 실제치는 원 지수와도 맞지 않아(예: CPI 전년비) 실제치는 FRED를 쓰고 여기선 컨센서스 위주로 사용
 - 요청은 모두 nasdaq_get()을 거친다: 실패하면 모든 프로세스가 공유하는 파일(.cache/nasdaq_backoff.json)에 적고
   30분 → 1시간 → … 최대 6시간 동안 요청하지 않는다 (2026-12-18 Akamai가 이 맥 요청을 거부 — 잦은 재시도로 차단이 길어지지 않게)
+- Nasdaq 일정을 못 받고 저장본도 없으면 ForexFactory 이번 주 일정으로 같은 모양의 행을 만든다 (ff_rows, "frame": "FF")
+  → 원 발표처 실제치 채우기·⚡속보·🔎즉시 해석이 그대로 돈다. FF에 없는 줄(전년비 일부·컨트롤 그룹·5년 기대인플레 등)은 빠짐
 - 갱신 주기: 오늘 미국 일정은 발표 시간대(미 동부 평일 08:10~12:30)에만 1분, 그 밖엔 15분
 """
 import json
@@ -78,10 +80,67 @@ def parse_value(text: str | None) -> float | None:
     return float(m.group(1)) if m else None
 
 
+# ForexFactory 지표명 → Nasdaq 지표명(소문자) — 원 발표처 채우기(bls·bea·census·ism·adp·umich·claims·fjuice·fed_rate)가 쓰는 이름
+FF_TO_NASDAQ = {
+    "CPI m/m": "cpi", "CPI y/y": "cpi", "Core CPI m/m": "core cpi", "Core CPI y/y": "core cpi",
+    "PPI m/m": "ppi", "PPI y/y": "ppi", "Core PPI m/m": "core ppi", "Core PPI y/y": "core ppi",
+    "PCE Price Index m/m": "pce price index", "PCE Price Index y/y": "pce price index",
+    "Core PCE Price Index m/m": "core pce price index", "Core PCE Price Index y/y": "core pce price index",
+    "Non-Farm Employment Change": "nonfarm payrolls", "Unemployment Rate": "unemployment rate",
+    "Average Hourly Earnings m/m": "average hourly earnings", "Average Hourly Earnings y/y": "average hourly earnings (yoy)",
+    "Unemployment Claims": "initial jobless claims", "JOLTS Job Openings": "jolts job openings",
+    "ADP Non-Farm Employment Change": "adp nonfarm employment change", "ADP Weekly Employment Change": "adp employment change weekly",
+    "ISM Manufacturing PMI": "ism manufacturing pmi", "ISM Services PMI": "ism services pmi",
+    "Retail Sales m/m": "retail sales", "Core Retail Sales m/m": "core retail sales",
+    "Advance GDP q/q": "gdp", "Prelim GDP q/q": "gdp", "Final GDP q/q": "gdp",
+    "Federal Funds Rate": "fed interest rate decision",
+    "Prelim UoM Consumer Sentiment": "michigan consumer sentiment", "Revised UoM Consumer Sentiment": "michigan consumer sentiment",
+    "Prelim UoM Inflation Expectations": "michigan 1-year inflation expectations",
+    "Revised UoM Inflation Expectations": "michigan 1-year inflation expectations",
+    "Flash Manufacturing PMI": "s&p global manufacturing pmi", "Final Manufacturing PMI": "s&p global manufacturing pmi",
+    "Flash Services PMI": "s&p global services pmi", "Final Services PMI": "s&p global services pmi",
+}
+
+
+def ff_rows(release_day: date, events: list[dict] | None = None) -> list[dict]:
+    """ForexFactory 이번 주 일정 중 미 동부 release_day의 미국 지표 → Nasdaq 모양 행 (gmt는 뉴욕 시각, actual 비움)."""
+    if events is None:
+        from data.econ_calendar import _load_ff_events
+        events = _load_ff_events()
+    ny, out = ZoneInfo("America/New_York"), []
+    for e in events:
+        if e.get("country") != "USD" or e.get("impact") == "Holiday":
+            continue
+        try:
+            t = datetime.fromisoformat(e["date"]).astimezone(ny)
+        except (KeyError, ValueError):
+            continue
+        if t.date() != release_day:
+            continue
+        title = (e.get("title") or "").strip()
+        out.append({"gmt": f"{t:%H:%M}", "eventName": FF_TO_NASDAQ.get(title, title), "actual": "",
+                    "consensus": (e.get("forecast") or "").strip(), "previous": (e.get("previous") or "").strip(),
+                    "frame": "FF"})
+    return out
+
+
 def fetch_day(release_day: date) -> list[dict]:
     """미 동부 release_day에 발표된 미국 지표 목록. BLS 지표(CPI·PPI·고용·JOLTS)·BEA 지표(PCE·GDP)·소매판매(Census)·ISM PMI는 Nasdaq이 비워 둔
     실제치를 원 발표처 값으로 채운다 (data/bls.py·data/ism.py — Nasdaq 게시가 30분 넘게 늦는 경우가 있음)."""
-    rows = _fetch_day_nasdaq(release_day)
+    err = None
+    try:
+        rows = _fetch_day_nasdaq(release_day)
+    except Exception as e:
+        rows, err = None, e
+    if not rows:  # Nasdaq 차단·장애로 저장본도 없음 → ForexFactory 일정을 틀로
+        try:
+            ff = ff_rows(release_day)
+        except Exception:
+            ff = []
+        if ff:
+            rows = ff
+        elif err is not None:
+            raise err
     now = datetime.now(ZoneInfo("America/New_York"))
     from data import adp, bea, bls, census, claims, fed_rate, fjuice, ism, umich  # PCE·GDP는 BEA, 소매판매는 Census, ISM PMI는 ISM 보도자료, 미시간대는 홈페이지, 기준금리는 연준 성명서
     for fill in (bls.fill_nasdaq_rows, bea.fill_nasdaq_rows, census.fill_nasdaq_rows, ism.fill_nasdaq_rows,
