@@ -5,6 +5,7 @@
   · ForexFactory 무료 파일엔 이번 주만 있음 (다음 주 없음)
 - 🇰🇷 국내: ForexFactory에 한국이 없어 따로 붙임
   · Nasdaq 전 세계 일정의 South Korea 항목 (통계청·한은·관세청 발표, 실제치 포함) — kr_nasdaq_rows, 중요도는 직접 지정 (_KR)
+  · Nasdaq에 없으면(2026-12-18~ 봇 차단) 한국은행 ECOS에서 새 값이 처음 보인 때를 발표로 (data/ecos.py, 예상치 없음)
   · 금통위·수출입동향 (data/kr_calendar.upcoming) — 수출입동향은 Nasdaq에 같은 날 수출 항목이 있으면 뺌
 - 실제치: 미국은 데일리 브리핑과 같은 경로(econ_calendar.get_week_actuals — BLS·BEA 직접 + Nasdaq),
   그 밖은 Nasdaq 전 세계 일정에서 같은 나라·같은 시각(±5분) 항목을 이전치·예상치·이름으로 맞춤 (consensus.match_actual)
@@ -126,6 +127,12 @@ def get_world_calendar() -> pd.DataFrame:
             kn = kr_nasdaq_rows(mon.date())
         except Exception:
             kn = []
+        if not kn:  # Nasdaq 차단(2026-12-18~) → 한국은행 ECOS에서 새 값이 보인 때를 발표로 (data/ecos.py)
+            try:
+                from data import ecos
+                kn = ecos.calendar_rows(mon.date())
+            except Exception:
+                kn = []
         export_days = {r["일시(KST)"].date() for r in kn if r["지표"].startswith("수출")}
         kr = [r for r in kr_rows(start.date(), (start + pd.Timedelta(days=7)).date())
               if not (r["지표"].startswith("수출입동향") and r["일시(KST)"].date() in export_days)]
@@ -281,7 +288,11 @@ def get_world_actuals(bucket: int = 0) -> dict[str, str]:
     try:  # 한국: Nasdaq 행에 실제치가 바로 있음
         mon = pd.Timestamp.now(tz="Asia/Seoul").normalize()
         mon -= pd.Timedelta(days=mon.weekday())
-        out.update({r["_key"]: r["_act"] for r in kr_nasdaq_rows(mon.date()) if r["_act"]})
+        kn = kr_nasdaq_rows(mon.date())
+        if not kn:
+            from data import ecos
+            kn = ecos.calendar_rows(mon.date())
+        out.update({r["_key"]: r["_act"] for r in kn if r["_act"]})
     except Exception:
         pass
     try:  # 해외 중앙은행 결정: 속보가 발표문에서 받은 값이 Nasdaq보다 먼저·정확

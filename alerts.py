@@ -172,6 +172,12 @@ def main() -> int:
         fjuice_macro.collect()
     except Exception as e:
         log.exception(f"FinancialJuice 수집 실패: {e}")
+    try:  # 🇰🇷 한국 지표 실제치: ECOS 새 값 확인 (data/ecos.py)
+        from data import ecos
+        for r in ecos.check():
+            log.info(f"ECOS 새 값: {r['key']} {r['period']} {r['actual']}")
+    except Exception as e:
+        log.exception(f"ECOS 점검 실패: {e}")
     try:  # 🗓️ 이번 주 일정 (일요일 20:00 KST, data/week_ahead.py)
         from data import week_ahead
         week_ahead.check(send=send if telegram else None, channel=channel, log=log)

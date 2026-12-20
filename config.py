@@ -23,6 +23,7 @@ def _setting(name: str, default: str = "") -> str:
 
 
 FRED_API_KEY = _setting("FRED_API_KEY")
+ECOS_API_KEY = _setting("ECOS_API_KEY")       # 한국은행 ECOS Open API: 한국 지표 실제치 (data/ecos.py)
 BEA_API_KEY = _setting("BEA_API_KEY")  # PCE 물가·GDP를 BEA에서 직접 (data/bea.py, 없으면 Nasdaq)
 KIS_APP_KEY = _setting("KIS_APP_KEY")        # 한국투자증권 Open API: 코스피200 야간선물 (data/kis.py, 없으면 카드 생략)
 KIS_APP_SECRET = _setting("KIS_APP_SECRET")
