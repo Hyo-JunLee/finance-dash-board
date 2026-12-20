@@ -8,6 +8,7 @@
   · 금통위·수출입동향 (data/kr_calendar.upcoming) — 수출입동향은 Nasdaq에 같은 날 수출 항목이 있으면 뺌
 - 실제치: 미국은 데일리 브리핑과 같은 경로(econ_calendar.get_week_actuals — BLS·BEA 직접 + Nasdaq),
   그 밖은 Nasdaq 전 세계 일정에서 같은 나라·같은 시각(±5분) 항목을 이전치·예상치·이름으로 맞춤 (consensus.match_actual)
+  · Nasdaq에 없으면 FinancialJuice 텔레그램 '$MACRO' 글 (data/fjuice_macro — 2026-12-18부터 Nasdaq이 프로그램 요청 거부)
   · ECB·BOE·BOJ 금리 결정은 속보(data/cb_flash)가 발표문에서 직접 받아 둔 값을 먼저 씀 (Nasdaq은 해외 실제치가 몇 시간 늦음)
 - 지표명: 미국은 econ_calendar.title_ko, 그 밖은 자주 나오는 이름만 한글로 (나머지는 원문)
 """
@@ -250,10 +251,12 @@ def cb_actuals(events: list[dict], state: dict) -> dict[str, str]:
 @st.cache_data(ttl=300, show_spinner=False, max_entries=5)
 def get_world_actuals(bucket: int = 0) -> dict[str, str]:
     """이번 주 미국 외 일정 중 지난 것의 실제치 {_key: '3.7%'} (Nasdaq 전 세계 일정에서 맞춤)."""
+    from data import fjuice_macro
     from data.consensus import EST, fetch_day_world, match_actual
     from data.econ_calendar import _load_ff_events
     now = pd.Timestamp.now(tz="UTC")
     out, days = {}, {}
+    fj = list((fjuice_macro.load().get("posts") or {}).values())
     for e in _load_ff_events():
         cur, t = e.get("country"), pd.Timestamp(e["date"])
         if cur not in NASDAQ_COUNTRY or t > now or e.get("impact") == "Holiday":
@@ -270,6 +273,9 @@ def get_world_actuals(bucket: int = 0) -> dict[str, str]:
             a = match_actual(est, e.get("title", ""), e.get("forecast"), e.get("previous"), rows=cands)
         except Exception:
             a = None
+        if not a:  # Nasdaq에 없으면 FinancialJuice 글 (2026-12-18~ Nasdaq 봇 차단)
+            hit = fjuice_macro.match(cur, e.get("title", ""), t.to_pydatetime(), e.get("forecast"), e.get("previous"), fj)
+            a = hit["actual"] if hit else None
         if a:
             out[f"{e.get('title', '')}|{e['date']}"] = a
     try:  # 한국: Nasdaq 행에 실제치가 바로 있음

@@ -167,8 +167,9 @@ def get_week_actuals(bucket: int = 0) -> dict[str, str]:
     """이번 주 일정 중 발표가 끝난 것의 실제치 {title|date: '54.9'}.
     BLS 발표 지표(CPI·PPI·고용·JOLTS)·BEA 지표(PCE·GDP)는 원 발표처 API에서 직접(더 빠름), 나머지와 BLS 실패분은 Nasdaq 캘린더에서 매칭.
     bucket: actuals_bucket() — 발표 시간대에 캐시를 1분으로 줄이는 용도."""
-    from data import bea, bls
+    from data import bea, bls, fjuice_macro
     now = pd.Timestamp.now(tz="America/New_York")
+    fj = list((fjuice_macro.load().get("posts") or {}).values())
     events = [(e, pd.Timestamp(e["date"]).tz_convert("America/New_York")) for e in _load_ff_events()
               if e.get("country") == "USD"]
     direct = {}
@@ -188,6 +189,9 @@ def get_week_actuals(bucket: int = 0) -> dict[str, str]:
             actual = match_actual(t.to_pydatetime(), e["title"], e.get("forecast"), e.get("previous"))
         except Exception:
             actual = None
+        if not actual:  # 원 발표처·Nasdaq 모두 없으면 FinancialJuice 글 (필라델피아 연은·주택·EIA 재고 등)
+            hit = fjuice_macro.match("USD", e["title"], t.to_pydatetime(), e.get("forecast"), e.get("previous"), fj)
+            actual = hit["actual"] if hit else None
         if actual:
             out[f"{e['title']}|{e['date']}"] = actual
     return out

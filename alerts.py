@@ -167,6 +167,11 @@ def main() -> int:
     except Exception as e:
         log.exception(f"재무장관 발언 점검 실패: {e}")
         failed = True
+    try:  # 🌐 FinancialJuice '$MACRO' 실제치 글 모으기 (해외 지표 실제치 — Nasdaq 차단 대체, data/fjuice_macro.py)
+        from data import fjuice_macro
+        fjuice_macro.collect()
+    except Exception as e:
+        log.exception(f"FinancialJuice 수집 실패: {e}")
     try:  # 🗓️ 이번 주 일정 (일요일 20:00 KST, data/week_ahead.py)
         from data import week_ahead
         week_ahead.check(send=send if telegram else None, channel=channel, log=log)
