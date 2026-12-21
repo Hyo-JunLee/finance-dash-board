@@ -83,7 +83,7 @@ def etfs() -> pd.DataFrame:
     r.raise_for_status()
     r.encoding = "euc-kr"
     rows = r.json()["result"]["etfItemList"]
-    return pd.DataFrame([{"ETF": x["itemname"], "종가": x["nowVal"], "등락률": x["changeRate"],
+    return pd.DataFrame([{"코드": x["itemcode"], "ETF": x["itemname"], "종가": x["nowVal"], "등락률": x["changeRate"],
                           "거래대금": x["amonut"] * 1e6,      # 백만원 → 원
                           "순자산": x["marketSum"] * 1e8,     # 시가총액(억원) → 원. ETF는 순자산과 거의 같음
                           "NAV": x["nav"]} for x in rows])

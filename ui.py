@@ -1654,7 +1654,7 @@ def calendar_html(view: pd.DataFrame, now: pd.Timestamp) -> str:
     return _WC_CSS + '<div class="wc-grid">' + "".join(out) + "</div>"
 
 
-def candle_chart(df, title: str | None = None, intraday: bool = True, height: int = 420):
+def candle_chart(df, title: str | None = None, intraday: bool = True, height: int = 420, decimals: int = 2):
     """캔들 + 거래량 (오르면 빨강·내리면 파랑). 분봉은 장 사이 빈 시간(밤·주말)을 접어 붙임."""
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
@@ -1675,7 +1675,7 @@ def candle_chart(df, title: str | None = None, intraday: bool = True, height: in
     fig.update_layout(height=height, margin=dict(l=8, r=56, t=36 if title else 8, b=8), showlegend=False,
                       title=dict(text=title, font=dict(size=14)) if title else None,
                       xaxis_rangeslider_visible=False, hovermode="x unified", dragmode="pan")
-    fig.update_yaxes(side="right", row=1, col=1, tickformat=",.2f")
+    fig.update_yaxes(side="right", row=1, col=1, tickformat=f",.{decimals}f")
     fig.update_yaxes(side="right", row=2, col=1, tickformat="~s")
     fig.update_xaxes(tickformat="%m/%d %H:%M" if intraday else "%y/%m/%d")
     return fig

@@ -211,6 +211,23 @@ def _derivatives_kr() -> None:
 
 _derivatives_kr()
 
+def _kr_pick(event, df: pd.DataFrame, name_col: str, key: str) -> None:
+    """표에서 고른 행 → 종목 차트 (선택이 바뀔 때만 반영 — 닫은 차트를 같은 선택이 되살리지 않게)."""
+    rows = list(event.selection.rows) if event and event.selection else []
+    pick = (str(df.iloc[rows[0]]["코드"]), df.iloc[rows[0]][name_col]) if rows and rows[0] < len(df) and "코드" in df else None
+    seen = st.session_state.setdefault("_kr_pick_seen", {})
+    if pick and pick != seen.get(key):
+        st.session_state["kr_chart"] = pick
+    seen[key] = pick
+
+
+def _etf_table(df: pd.DataFrame, cols: list, fmt: dict, key: str) -> None:
+    df = df.reset_index(drop=True)
+    ev = st.dataframe(df[cols].style.map(_ret_color, subset=["등락률"]).format(fmt), hide_index=True, width="stretch",
+                      on_select="rerun", selection_mode="single-row", key=f"kr_etf_{key}")
+    _kr_pick(ev, df, "ETF", f"etf_{key}")
+
+
 tabs = st.tabs(["🏭 업종별 등락", "🗺️ 시가총액 상위", "🔥 등락·거래대금 상위", "📦 ETF"])
 
 # ── 업종별 등락 ──────────────────────────────────────
@@ -282,24 +299,27 @@ with tabs[2]:
         lists = {"up": pool, "down": pool, "priceTop": pool}
     liquid = {k: v[v["거래대금"] >= min_val * 1e8] for k, v in lists.items()}
 
-    def _table(df: pd.DataFrame) -> None:
+    def _table(df: pd.DataFrame, key: str) -> None:
         # 세 표를 나란히 두므로 핵심 열만 (시장은 위 선택으로 거를 수 있음)
+        df = df.reset_index(drop=True)
         view = df.assign(거래대금=df["거래대금"] / 1e8)[["종목", "종가", "등락률", "거래대금"]].rename(
             columns={"거래대금": "거래대금(억)"})
-        st.dataframe(view.style.map(_ret_color, subset=["등락률"]).format(
+        ev = st.dataframe(view.style.map(_ret_color, subset=["등락률"]).format(
             {"종가": "{:,.0f}", "등락률": "{:+.2f}%", "거래대금(억)": "{:,.0f}"}),
-            hide_index=True, width="stretch", height=38 + 35 * len(view))
+            hide_index=True, width="stretch", height=38 + 35 * len(view),
+            on_select="rerun", selection_mode="single-row", key=f"kr_top_{key}_{market}_{min_val}")
+        _kr_pick(ev, df, "종목", key)
 
     l, m, r = st.columns(3, gap="medium")
     with l:
         st.markdown("**상승률 상위**")
-        _table(liquid["up"].nlargest(15, "등락률"))
+        _table(liquid["up"].nlargest(15, "등락률"), "up")
     with m:
         st.markdown("**하락률 상위**")
-        _table(liquid["down"].nsmallest(15, "등락률"))
+        _table(liquid["down"].nsmallest(15, "등락률"), "down")
     with r:
         st.markdown("**거래대금 상위**")
-        _table(lists["priceTop"].nlargest(15, "거래대금"))
+        _table(lists["priceTop"].nlargest(15, "거래대금"), "value")
     st.caption(f"{src} · 거래가 거의 없는 종목이 등락률 순위를 차지하지 않도록 최소 거래대금 조건을 둡니다"
                + (" (실시간은 상승·하락률 상위 100개 안에서 거름)" if use_live else "") + ".")
 
@@ -315,17 +335,65 @@ with tabs[3]:
     fmt = {"종가": "{:,.0f}", "등락률": "{:+.2f}%", "거래대금": "{:,.0f}", "순자산": "{:,.0f}"}
     cols = ["ETF", "종가", "등락률", "거래대금", "순자산", "기초지수"]
     st.markdown("**거래대금 상위** (금액 단위: 억원)")
-    st.dataframe(etf_view.nlargest(20, "거래대금")[cols].style.map(_ret_color, subset=["등락률"]).format(fmt),
-                 hide_index=True, width="stretch")
+    _etf_table(etf_view.nlargest(20, "거래대금"), cols, fmt, "value")
     big = etf_view[etf_view["순자산"] >= 1000]  # 순자산 1,000억 이상만
     l, r = st.columns(2, gap="large")
     with l:
         st.markdown("**상승률 상위** (순자산 1,000억 이상)")
-        st.dataframe(big.nlargest(10, "등락률")[cols].style.map(_ret_color, subset=["등락률"]).format(fmt),
-                     hide_index=True, width="stretch")
+        _etf_table(big.nlargest(10, "등락률"), cols, fmt, "up")
     with r:
         st.markdown("**하락률 상위** (순자산 1,000억 이상)")
-        st.dataframe(big.nsmallest(10, "등락률")[cols].style.map(_ret_color, subset=["등락률"]).format(fmt),
-                     hide_index=True, width="stretch")
+        _etf_table(big.nsmallest(10, "등락률"), cols, fmt, "down")
     st.caption(f"{src} · 전체 {len(etf):,}개 ETF" + (" · 순자산 자리는 실시간 시가총액(순자산과 거의 같음)" if use_live else "")
                + " · 레버리지·인버스 ETF가 등락률 순위에 자주 오르니 기초지수와 함께 보세요.")
+
+
+# ── 📈 종목 차트 (위 표에서 행을 누르거나 검색) ─────────────
+@st.fragment(run_every="60s")  # 차트만 1분마다 다시 그림
+def _kr_stock_chart(options: dict[str, tuple[str, str]]) -> None:
+    from data.intraday import KR_SPANS, kr_stock_ohlc
+    from ui import candle_chart, show_chart
+    pick = st.session_state.get("kr_chart")
+    label = next((k for k, v in options.items() if v[0] == pick[0]), None) if pick else None
+    if pick and label is None:
+        label = f"{pick[1]} ({pick[0]})"
+        options = {label: pick, **options}
+    if st.session_state.get("_kr_box_for") != pick:  # 표에서 새로 고르면 검색 칸도 그 종목으로
+        st.session_state["kr_chart_box"] = label
+        st.session_state["_kr_box_for"] = pick
+    st.subheader("📈 종목 차트")
+    c1, c2 = st.columns([2, 3], vertical_alignment="center")
+    box = c1.selectbox("종목 검색", list(options), index=None, key="kr_chart_box", placeholder="종목명 또는 코드 (예: 삼성전자, 005930)",
+                       label_visibility="collapsed")
+    if box is None:
+        st.caption("위 등락·거래대금·ETF 표에서 행 왼쪽 칸을 누르거나 여기서 검색하면 차트가 나옵니다.")
+        return
+    code, name = options[box]
+    if (code, name) != pick:
+        st.session_state["kr_chart"] = st.session_state["_kr_box_for"] = (code, name)
+    span = c2.segmented_control("기간", list(KR_SPANS), default="1일", key="kr_chart_span",
+                                label_visibility="collapsed") or "1일"
+    try:
+        df = kr_stock_ohlc(code, span)
+    except Exception as e:
+        st.warning(f"차트를 불러오지 못했습니다: {e}")
+        return
+    if df.empty:
+        st.info("차트 데이터가 없습니다.")
+        return
+    intraday = KR_SPANS[span][0] == "minute"
+    last, first = df["Close"].iloc[-1], df["Open"].iloc[0]
+    st.caption(f"**{name}** {code} · 마지막 {df.index[-1]:%m/%d %H:%M} · {last:,.0f}원 "
+               f"(기간 시작 대비 {(last / first - 1) * 100:+.2f}%) · 고가 {df['High'].max():,.0f} · 저가 {df['Low'].min():,.0f}")
+    show_chart(candle_chart(df, intraday=intraday, decimals=0))
+    st.caption("네이버 증권 · 1일 1분봉·5일 5분봉(넥스트레이드 애프터마켓 15:30\\~20:00 포함), 1개월\\~1년 일봉, 5년 주봉 · "
+               "끌어서 이동, 두 번 눌러 원래 크기")
+
+
+st.divider()
+try:
+    _etf_list = krx.etfs_day(day)
+except Exception:
+    _etf_list = pd.DataFrame(columns=["코드", "ETF"])
+_kr_stock_chart({**{f"{r.종목} ({r.코드})": (str(r.코드), r.종목) for r in stocks.itertuples()},
+                 **{f"{r.ETF} ({r.코드})": (str(r.코드), r.ETF) for r in _etf_list.itertuples()}})

@@ -122,9 +122,9 @@ def stocks_day(day: date) -> pd.DataFrame:
 def etfs_day(day: date) -> pd.DataFrame:
     df = pd.DataFrame(fetch_day("etp/etf_bydd_trd", day))
     df = _num(df, ["TDD_CLSPRC", "FLUC_RT", "ACC_TRDVAL", "INVSTASST_NETASST_TOTAMT", "NAV"])
-    return df.rename(columns={"ISU_NM": "ETF", "TDD_CLSPRC": "종가", "FLUC_RT": "등락률", "ACC_TRDVAL": "거래대금",
+    return df.rename(columns={"ISU_CD": "코드", "ISU_NM": "ETF", "TDD_CLSPRC": "종가", "FLUC_RT": "등락률", "ACC_TRDVAL": "거래대금",
                               "INVSTASST_NETASST_TOTAMT": "순자산", "IDX_IND_NM": "기초지수"})[
-        ["ETF", "종가", "등락률", "거래대금", "순자산", "NAV", "기초지수"]]
+        ["코드", "ETF", "종가", "등락률", "거래대금", "순자산", "NAV", "기초지수"]]
 
 
 @st.cache_data(ttl=60 * 60, show_spinner=False)

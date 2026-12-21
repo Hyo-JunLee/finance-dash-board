@@ -196,3 +196,40 @@ def stock_ohlc(ticker: str, span: str) -> pd.DataFrame:
     elif df.index.tz is not None:
         df.index = df.index.tz_localize(None)
     return df
+
+
+# ── 국내 종목 캔들 차트 (국내 증시 > 종목 차트) — 네이버 증권 차트 API ──
+# 분봉은 최근 약 1주만 있음(2026-12-21 확인) → 1일 1분봉, 5일 5분봉(1분봉 묶음), 그 밖엔 일봉·주봉
+# 1분봉엔 넥스트레이드(NXT) 애프터마켓(15:30~20:00) 봉도 들어 있음. 분봉 거래량은 봉마다의 거래량
+NAVER_ITEM = "https://api.stock.naver.com/chart/domestic/item/{code}/{kind}"
+KR_SPANS = {"1일": ("minute", 1), "5일": ("minute", 5), "1개월": ("day", 31), "6개월": ("day", 183),
+            "1년": ("day", 366), "5년": ("week", 5 * 366)}
+
+
+def _naver_bars(rows: list[dict], minute: bool) -> pd.DataFrame:
+    if not rows:
+        return pd.DataFrame()
+    t = pd.to_datetime([r["localDateTime" if minute else "localDate"] for r in rows],
+                       format="%Y%m%d%H%M%S" if minute else "%Y%m%d")
+    df = pd.DataFrame({"Open": [r["openPrice"] for r in rows], "High": [r["highPrice"] for r in rows],
+                       "Low": [r["lowPrice"] for r in rows], "Close": [r["currentPrice" if minute else "closePrice"] for r in rows],
+                       "Volume": [r.get("accumulatedTradingVolume") or 0 for r in rows]}, index=t).astype(float)
+    return df[~df.index.duplicated(keep="last")].sort_index()
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def kr_stock_ohlc(code: str, span: str) -> pd.DataFrame:
+    """국내 종목·ETF [Open, High, Low, Close, Volume] (한국 시각). 1일 = 마지막 거래일 1분봉, 5일 = 최근 5거래일 5분봉."""
+    kind, n = KR_SPANS[span]
+    now = pd.Timestamp.now(tz=KST).tz_localize(None)
+    start = now - pd.Timedelta(days=10 if kind == "minute" else n)
+    rows = requests.get(NAVER_ITEM.format(code=code, kind=kind), headers={"User-Agent": "Mozilla/5.0"}, timeout=15,
+                        params={"startDateTime": f"{start:%Y%m%d}0000", "endDateTime": f"{now:%Y%m%d%H%M}"}).json()
+    df = _naver_bars(rows, kind == "minute")
+    if df.empty or kind != "minute":
+        return df
+    df = df[pd.Index(df.index.date).isin(sorted(set(df.index.date))[-n:])]
+    if n == 1:
+        return df
+    return df.resample("5min").agg({"Open": "first", "High": "max", "Low": "min", "Close": "last",
+                                     "Volume": "sum"}).dropna(subset=["Close"])
