@@ -233,6 +233,53 @@ def treemap_click(fig, key: str) -> str | None:
     return hit
 
 
+def us_stock_chart(state: str = "chart_stock", key: str = "", avg_cost: dict | None = None) -> None:
+    """고른 미국 종목 캔들 차트 (Yahoo, 1분 캐시 — 1분마다 갱신). state = 고른 (티커, 이름)이 담긴 세션 키,
+    key = 위젯 키 꼬리표, avg_cost = {티커: 평균단가} (있으면 점선으로 표시)."""
+    from data import global_markets as gm, kis
+    from data.intraday import STOCK_SPANS, stock_ohlc
+    pick = st.session_state.get(state)
+    if not pick:
+        return
+    ticker, name = pick
+    with st.container(border=True):
+        h1, h2, h3 = st.columns([3, 4, 1], vertical_alignment="center")
+        h1.markdown(f"**📈 {name}** · {ticker}")
+        night = kis.available()  # 야간(주간거래) = 한투 분봉 — Yahoo엔 없음
+        spans = ["1일", *(["야간"] if night else []), *[k for k in STOCK_SPANS if k != "1일"]]
+        default = "야간" if night and gm.market_session(pd.Timestamp.now(tz=gm.NY)) == "야간" else "1일"
+        span = h2.segmented_control("기간", spans, default=default, key=f"stock_span{key}",
+                                    label_visibility="collapsed") or default
+        if h3.button("닫기", key=f"stock_close{key}", on_click=lambda: st.session_state.update({state: None})):
+            return
+        try:
+            df = kis.day_session_ohlc(ticker) if span == "야간" else stock_ohlc(ticker, span)
+        except Exception as e:
+            st.warning(f"차트를 불러오지 못했습니다: {e}")
+            return
+        if df.empty:
+            st.info("야간(주간거래) 대상 종목이 아니거나 아직 거래가 없습니다." if span == "야간" else "차트 데이터가 없습니다.")
+            return
+        intraday = span == "야간" or STOCK_SPANS[span][1].endswith("m")
+        last, first = df["Close"].iloc[-1], df["Open"].iloc[0]
+        st.caption(f"마지막 {df.index[-1]:%m/%d %H:%M}{' KST' if intraday else ''} · \\${last:,.2f} "
+                   f"(기간 시작 대비 {(last / first - 1) * 100:+.2f}%) · 고가 \\${df['High'].max():,.2f} · 저가 \\${df['Low'].min():,.2f}")
+        fig = candle_chart(df, intraday=intraday)
+        cost = (avg_cost or {}).get(ticker)
+        lo, hi = df["Low"].min(), df["High"].max()
+        if cost and not lo * 0.9 <= cost <= hi * 1.1:  # 가격대와 멀면 선 대신 글로 (y축이 늘어나 캔들이 납작해지지 않게)
+            st.caption(f"평균단가 \\${cost:,.2f} — 이 기간 가격대보다 {'위' if cost > hi else '아래'} "
+                       f"(현재가 대비 {(cost / last - 1) * 100:+.1f}%)")
+        elif cost:
+            fig.add_hline(y=cost, row=1, col=1, line=dict(color="#f0b429", width=1, dash="dot"),
+                          annotation_text=f"평균단가 ${cost:,.2f}", annotation_position="top left",
+                          annotation_font=dict(color="#f0b429", size=11))
+        show_chart(fig)
+        st.caption("Yahoo · 1일 1분봉·5일 5분봉(프리·애프터마켓 포함), 1개월 30분봉, 6개월·1년 일봉, 5년 주봉 · "
+                   "야간 = 한국투자증권 미국 주간거래 1분봉(한국 10:00\~18:00 · 서머타임 09:00\~17:00, 거래가 얇아 봉이 듬성듬성) · "
+                   "끌어서 이동, 두 번 눌러 원래 크기")
+
+
 def kpi(label: str, s, unit: str = "", decimals: int = 2, delta_unit: str | None = None,
         delta_scale: float = 1, delta_decimals: int | None = None, freq: str = "D",
         help: str | None = None, release: dict | None = None) -> None:

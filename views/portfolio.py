@@ -5,7 +5,8 @@ import streamlit as st
 
 from data import portfolio as pf
 from data.global_markets import get_closes
-from ui import DOWN_COLOR, NEUTRAL_COLOR, UP_COLOR, bar_chart, line_chart, returns_bar, show_chart
+from data.global_markets import KR_NAMES
+from ui import DOWN_COLOR, NEUTRAL_COLOR, UP_COLOR, bar_chart, line_chart, returns_bar, show_chart, us_stock_chart
 
 st.title("내 포트폴리오")
 st.caption("미국 주식·ETF · USD 기준 · 평균단가 이동평균법 · 기록은 이 맥의 portfolio/portfolio.db에만 저장")
@@ -30,6 +31,11 @@ def _usd(v: float, sign: bool = False) -> str:
 def _refresh() -> None:
     st.cache_data.clear()
     st.rerun()
+
+
+@st.fragment(run_every="60s")  # 보유 종목 차트만 1분마다 다시 그림
+def _holding_chart(avg_cost: dict) -> None:
+    us_stock_chart("pf_chart", "_pf", avg_cost=avg_cost)
 
 
 trades_raw, divs = pf.load_trades(), pf.load_dividends()
@@ -181,14 +187,23 @@ with tabs[0]:
         st.info("현재 보유 종목이 없습니다 (모두 매도).")
     else:
         pct_cols = ["일간", "수익률"]
-        st.dataframe(
+        table = table.reset_index(drop=True)
+        ev = st.dataframe(
             table.style.map(_pnl_color, subset=pct_cols + ["평가손익"]).format({
                 "수량": "{:,.4g}", "평균단가": "${:,.2f}", "현재가": "${:,.2f}", "일간": "{:+.2f}%",
                 "평가금액": "${:,.2f}", "원가": "${:,.2f}", "평가손익": lambda v: _usd(v, sign=True), "수익률": "{:+.2f}%",
                 "비중": "{:.1f}%",
             }, na_rep="-"),
-            hide_index=True, width="stretch",
+            hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row", key="pf_holdings",
         )
+        # 행을 고르면 아래에 종목 차트 (선택이 바뀔 때만 반영 — 닫은 차트를 같은 선택이 되살리지 않게)
+        rows = list(ev.selection.rows) if ev and ev.selection else []
+        pick = table.iloc[rows[0]]["종목"] if rows and rows[0] < len(table) else None
+        if pick and pick != st.session_state.get("_pf_pick_seen"):
+            st.session_state["pf_chart"] = (pick, KR_NAMES.get(pick, pick))
+        st.session_state["_pf_pick_seen"] = pick
+        _holding_chart(dict(zip(table["종목"], table["평균단가"])))
+        st.caption("표에서 행 왼쪽 칸을 누르면 종목 차트 (노란 점선 = 내 평균단가)")
         l, r = st.columns(2)
         with l:
             show_chart(returns_bar(table.set_index("종목")["수익률"], "종목별 수익률", height=max(240, 40 * len(table))))
