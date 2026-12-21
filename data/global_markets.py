@@ -54,6 +54,42 @@ HEATMAP_STOCKS = {
 }
 STOCK_SECTOR = {t: sec for sec, ts in HEATMAP_STOCKS.items() for t in ts}
 
+# 세부 업종 (GICS 하위 업종을 한국어로 묶음) — 시세표 '세부 업종' 열·섹터 아래 2단 필터용. 히트맵은 11개 섹터 그대로
+SUB_INDUSTRIES = {
+    "반도체": ["NVDA", "AVGO", "AMD", "QCOM", "TXN", "MU", "TSM"],
+    "반도체 장비": ["AMAT"],
+    "소프트웨어": ["MSFT", "ORCL", "CRM", "ADBE", "INTU", "NOW", "PLTR"],
+    "하드웨어": ["AAPL", "CSCO"],
+    "IT 서비스": ["ACN", "IBM"],
+    "인터넷·미디어": ["GOOGL", "META", "NFLX", "DIS"],
+    "통신": ["TMUS", "T", "VZ"],
+    "은행": ["JPM", "BAC", "WFC", "C"],
+    "투자은행·자산운용": ["GS", "MS", "BLK"],
+    "결제·카드": ["V", "MA", "AXP"],
+    "지주": ["BRK-B"],
+    "제약·바이오": ["LLY", "JNJ", "ABBV", "MRK", "PFE", "AMGN"],
+    "의료기기·장비": ["ABT", "ISRG", "TMO"],
+    "건강보험": ["UNH"],
+    "이커머스": ["AMZN"],
+    "자동차": ["TSLA"],
+    "유통": ["HD", "LOW", "TJX", "WMT", "COST"],
+    "외식": ["MCD", "SBUX"],
+    "여행": ["BKNG"],
+    "의류": ["NKE"],
+    "음료·식품": ["KO", "PEP"],
+    "생활용품·담배": ["PG", "PM"],
+    "항공우주·방산": ["GE", "RTX", "BA"],
+    "기계": ["CAT", "DE"],
+    "운송": ["UNP", "UBER"],
+    "복합기업": ["HON"],
+    "석유·가스": ["XOM", "CVX", "COP"],
+    "화학": ["LIN", "SHW"],
+    "전력": ["NEE", "SO"],
+    "리츠": ["PLD", "AMT"],
+    "반도체 ETF": ["SOXL", "SOXS"],
+}
+SUB_INDUSTRY = {t: sub for sub, ts in SUB_INDUSTRIES.items() for t in ts}
+
 # 주요 종목 시세표: 히트맵 종목 + 추가 종목 (티커 → 섹터 표시)
 EXTRA_QUOTES = {"TSM": "반도체 (ADR)", "SOXL": "반도체 3배 레버리지 ETF", "SOXS": "반도체 3배 인버스 ETF"}
 KR_NAMES = {
@@ -349,7 +385,7 @@ def quote_table(watch: tuple[tuple[str, str, str], ...] = ()) -> pd.DataFrame:
             ext = extended_quote(ext_bars[t], s, now) if t in ext_bars else None
         # 상태는 종목별 마지막 체결이 아니라 시계로 판정 (시간외에 거래가 뜸한 종목도 세션은 같음)
         state = {"프리마켓": "🌅 프리마켓", "애프터마켓": "🌙 애프터마켓", "야간": "🌃 야간"}.get(session, status.loc[t, "상태"])
-        rows.append({"관심": t in starred, "종목": names.get(t, t), "티커": t, "섹터": sectors[t], "현재가": last,
+        rows.append({"관심": t in starred, "종목": names.get(t, t), "티커": t, "섹터": sectors[t], "세부 업종": SUB_INDUSTRY.get(t), "현재가": last,
                      "전일 대비": last - prev, "등락률": (last / prev - 1) * 100,
                      "시간외 가격": ext["price"] if ext else None, "시간외 등락률": ext["pct"] if ext else None,
                      "시간외 구분": ext["session"] if ext else None, "시간외 시각": ext["time"] if ext else None,

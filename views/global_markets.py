@@ -357,6 +357,11 @@ def _quote_section() -> None:
     watch = _watch()
     groups = ["전체", *(["⭐ 관심"] if watch else []), "반도체", *gm.HEATMAP_STOCKS]
     group = st.pills("구분", groups, default="전체", key="quote_group", label_visibility="collapsed") or "전체"
+    # 섹터를 고르면 그 아래 세부 업종 버튼 (세부 업종이 2개 이상인 섹터만)
+    in_group = {gm.SUB_INDUSTRY.get(t) for t in gm.HEATMAP_STOCKS.get(group, [])}
+    subs = [x for x in gm.SUB_INDUSTRIES if x in in_group]
+    sub = (st.pills("세부 업종", ["전체", *subs], default="전체", key=f"quote_sub_{group}",
+                    label_visibility="collapsed") or "전체") if len(subs) > 1 else "전체"
     if not config.PUBLIC_MODE:
         _watch_editor(watch)
     with st.spinner("시세 불러오는 중..."):
@@ -371,6 +376,8 @@ def _quote_section() -> None:
             q = q[q["티커"].isin(SEMIS)]
         elif group != "전체":
             q = q[q["섹터"] == group]
+            if sub != "전체":
+                q = q[q["세부 업종"] == sub]
         if search:
             q = q[q["종목"].str.contains(search, case=False) | q["티커"].str.contains(search, case=False)]
         # 관심 종목을 맨 위에(추가한 순서), 나머지는 시가총액 순
@@ -383,9 +390,9 @@ def _quote_section() -> None:
         extended = session in ("프리마켓", "애프터마켓", "야간")
         # 시간외엔 '상태' 열이 세션(🌙 애프터마켓 등)을 보여 주므로 같은 말인 '시간외 구분'은 숨김
         order = (["종목", "시간외 등락률", "시간외 가격", "등락률", "현재가", "시간외 시각", "전일 대비",
-                  "티커", "섹터", "시가총액($bn)", "상태", "기준 시각"] if extended else
+                  "티커", "섹터", "세부 업종", "시가총액($bn)", "상태", "기준 시각"] if extended else
                  # 정규장·휴장: 등락률·현재가를 종목 바로 옆에 (휴대폰에서 가로로 밀지 않아도 보이게)
-                 ["종목", "등락률", "현재가", "전일 대비", "티커", "섹터", "시가총액($bn)", "상태", "기준 시각"])
+                 ["종목", "등락률", "현재가", "전일 대비", "티커", "섹터", "세부 업종", "시가총액($bn)", "상태", "기준 시각"])
         if session == "휴장":  # 휴장엔 직전 애프터마켓 마지막 체결을 보여 줌 (정규장엔 늘 비어 있어 숨김)
             order += ["시간외 등락률", "시간외 가격", "시간외 시각", "시간외 구분"]
         q = q.reset_index(drop=True)
