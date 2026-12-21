@@ -37,6 +37,7 @@ INDICATORS = {
     "ism manufacturing pmi": ("ISM 제조업 PMI", "심리·제조업"),
     "ism non-manufacturing pmi": ("ISM 서비스업 PMI", "심리·제조업"),
     "michigan consumer sentiment": ("미시간대 소비자심리", "심리·제조업"),
+    "cb consumer confidence": ("컨퍼런스보드 소비자신뢰", "심리·제조업"),
     "ny empire state manufacturing index": ("뉴욕 연은 제조업지수", "심리·제조업"),
     "building permits": ("건축허가", "주택"),
     "housing starts": ("주택착공", "주택"),

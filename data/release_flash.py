@@ -39,6 +39,7 @@ NAME_KO = {
     "initial jobless claims": "신규 실업수당 청구", "continuing jobless claims": "계속 실업수당 청구",
     "michigan consumer sentiment": "미시간대 소비자심리", "michigan 1-year inflation expectations": "미시간대 1년 기대인플레",
     "michigan 5-year inflation expectations": "미시간대 5년 기대인플레",
+    "cb consumer confidence": "컨퍼런스보드 소비자신뢰",
 }
 # 🧠 해석 대상(TRIGGERS) 외에 속보에만 더하는 지표: 고용 보고서의 임금, ADP 민간 고용(08:15 ET), S&P PMI 제조업·서비스업·종합(09:45 ET)
 EXTRA = {"average hourly earnings", "average hourly earnings (yoy)", "adp nonfarm employment change",
@@ -47,6 +48,7 @@ EXTRA = {"average hourly earnings", "average hourly earnings (yoy)", "adp nonfar
          "s&p global services pmi", "s&p global manufacturing pmi", "s&p global composite pmi",
          # 미시간대 소비자심리·기대인플레 (10:00 ET, 월 2회 예비·확정) — 속보만, AI 해석 없음
          "michigan consumer sentiment", "michigan 1-year inflation expectations", "michigan 5-year inflation expectations",
+         "cb consumer confidence",  # 컨퍼런스보드 소비자신뢰 (매월 마지막 화 10:00 ET, 공식 페이지에서 직접 — data/cb.py)
          # 소매판매 근원(자동차 제외)·컨트롤 그룹·자동차·휘발유 제외 — Census 엑셀 표에서 직접 (data/census.py)
          "core retail sales", "retail control", "retail sales ex gas/autos"}
 # FOMC 기준금리 결정(14:00 ET)은 이 창(08:10~12:30) 밖이라 🏦 통화정책 결정 속보(data/cb_flash.py)에서 보냄
