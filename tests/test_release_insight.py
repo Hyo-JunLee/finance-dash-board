@@ -129,14 +129,14 @@ def test_number_lines_on_top_of_message_and_card():
     group = [{"eventName": "ISM Services PMI", "actual": "55.8", "consensus": "54.5", "previous": "54.5", "source": "ISM"},
              {"eventName": "Some Minor Index", "actual": "1.0", "consensus": "", "previous": ""}]
     nums = ri.number_lines(group)
-    assert nums == ["ISM 서비스업 PMI 55.8 (예상 54.5 · 이전 54.5) ▲상회 [ISM]"]        # 속보 대상만, 속보와 같은 형식
+    assert nums == ["ISM 서비스업 PMI 55.8 (예상 54.5 · 이전 54.5) ▲상회"]        # 속보 대상만, 속보와 같은 형식
     ins = {"events": ["ISM Services PMI"], "numbers": nums, "headline": "수요 견조 → 금리↑", "meaning": "m"}
     t = ri.telegram_text(ins)
-    assert t.split("\n", 1)[1].startswith("<b>ISM 서비스업 PMI 55.8 (예상 54.5 · 이전 54.5) ▲상회 [ISM]</b>\n수요 견조")
+    assert t.split("\n", 1)[1].startswith("<b>ISM 서비스업 PMI 55.8 (예상 54.5 · 이전 54.5) ▲상회</b>\n수요 견조")
     assert ri.telegram_text({**ins, "numbers": []}).split("\n", 1)[1].startswith("<b>ISM 서비스업 PMI</b>\n")  # 예전 기록: 이름만
     import ui
     card = ui._insight_html({**ins, "slot": "2026-12-03 10:00 ET", "when_kst": "12/04 00:00"})
-    assert '<span class="up">▲상회</span>' in card and '<span class="src">[ISM]</span>' in card
+    assert '<span class="up">▲상회</span>' in card and '[ISM]' not in card
 
 
 def test_release_time_line_only_when_flash_missing(tmp_path, monkeypatch):

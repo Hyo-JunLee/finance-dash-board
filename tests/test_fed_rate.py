@@ -38,7 +38,7 @@ def test_flash_line():
     from data.release_flash import line
     r = {"eventName": "Fed Interest Rate Decision", "actual": "4.25%", "consensus": "4.25%", "previous": "4.00%",
          "range": (4.0, 4.25), "source": "연준"}
-    assert line("x", r) == "• 연준 기준금리 4.00% ~ 4.25% (25bp 인상) (예상 4.00% ~ 4.25%) = 부합 [연준]"
+    assert line("x", r) == "• 연준 기준금리 4.00% ~ 4.25% (25bp 인상) (예상 4.00% ~ 4.25%) = 부합"
     hold = {"eventName": "Fed Interest Rate Decision", "actual": "4.00%", "consensus": "4.25%", "previous": "4.00%"}
     assert line("x", hold) == "• 연준 기준금리 3.75% ~ 4.00% (동결) (예상 4.00% ~ 4.25%) ▼하회"  # Nasdaq 값: 범위 = 상단 − 0.25
     cut = {**hold, "actual": "3.50%", "consensus": ""}

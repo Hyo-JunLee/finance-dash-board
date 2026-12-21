@@ -23,6 +23,7 @@ WARN_AFTER = timedelta(minutes=10)  # 발표 후 이만큼 지나도 실제치�
 # 지표 → (원 발표처, 그 수집 모듈) — 경고에 '어디서 못 받았는지'와 그 모듈의 최근 오류를 붙임
 SOURCE = [("retail", "Census", "census"), ("ism", "ISM 보도자료", "ism"), ("adp employment change weekly", "ADP 자료실", "adp"),
           ("adp", "ADP 보도자료", "adp"), ("jobless", "FRED", "claims"), ("michigan", "미시간대", "umich"),
+          ("cb consumer", "컨퍼런스보드 홈페이지", "cb"),
           ("pce", "BEA", "bea"), ("gdp", "BEA", "bea"), ("s&p global", "FinancialJuice 텔레그램 (S&P 공식 사이트는 WAF 차단)", "fjuice")]
 NAME_KO = {
     "cpi": "CPI", "core cpi": "근원 CPI", "pce price index": "PCE 물가", "core pce price index": "근원 PCE 물가",
@@ -132,9 +133,8 @@ def fed_line(r: dict) -> str:
         bp = round((hi - prev) * 100)
         move = f" ({abs(bp)}bp {'인상' if bp > 0 else '인하'})" if bp else " (동결)"
     verdict = "" if c is None else " ▲상회" if hi > c + 1e-9 else " ▼하회" if hi < c - 1e-9 else " = 부합"
-    src = f" [{r['source']}]" if r.get("source") else ""
     cons = f" (예상 {c - 0.25:.2f}% ~ {c:.2f}%)" if c is not None else ""  # 예상은 상단만 옴 → 범위 = 상단 − 0.25%p
-    return f"• 연준 기준금리 {lo:.2f}% ~ {hi:.2f}%{move}{cons}{verdict}{src}"
+    return f"• 연준 기준금리 {lo:.2f}% ~ {hi:.2f}%{move}{cons}{verdict}"
 
 
 def line(label: str, r: dict) -> str:
@@ -145,8 +145,7 @@ def line(label: str, r: dict) -> str:
     cons, prev = (r.get("consensus") or "").strip(), (r.get("previous") or "").replace("&nbsp;", "").strip()
     meta = " · ".join(x for x in (f"예상 {cons}" if cons else "", f"이전 {prev}" if prev else "") if x)
     verdict = "" if a is None or c is None else " ▲상회" if a > c + 1e-9 else " ▼하회" if a < c - 1e-9 else " = 부합"
-    src = f" [{r['source']}]" if r.get("source") else ""
-    return f"• {label} {r['actual'].strip()}" + (f" ({meta})" if meta else "") + verdict + src
+    return f"• {label} {r['actual'].strip()}" + (f" ({meta})" if meta else "") + verdict  # 출처는 표시하지 않음 (r['source']는 수집용)
 
 
 def source_of(event: str) -> tuple[str, str | None]:
