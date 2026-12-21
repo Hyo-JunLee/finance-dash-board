@@ -32,7 +32,7 @@ how_to_read(
     "'얼마나 많은 종목이 함께 오르는지'를 봄 → 지수 상승 중 비율이 떨어지면 상승이 좁아지는 신호",
     "**변동성**: VIX·SKEW·VVIX = Cboe 지수 (Yahoo, 일봉) · 기간구조가 오른쪽 아래로 기울면(9일 > 3개월) 단기 공포가 큰 상태",
     "**기업 뉴스**: AI(Claude)가 증권사 텔레그램 채널 글을 정리한 것으로 원문과 다를 수 있음 · 티커 옆 등락은 시세표 기준 · 투자 권유 아님",
-    "**실적 캘린더**: Nasdaq · 히트맵 대형주 + TSMC + 시총 1,000억 달러 이상 · 장 전 = 개장 전, 장 후 = 마감 후 발표 "
+    "**실적 캘린더**: Yahoo · 히트맵 대형주 + TSMC · 장 전 = 개장 전, 장 후 = 마감 후 발표 "
     "(한국 시간은 대략) · 서프라이즈 = 실제 EPS가 예상보다 몇 % 높았는지",
     where=_h2)
 render_us_brief()  # 맨 위 원문 박스 (국내 증시의 마감 시황 박스와 같은 자리)
@@ -437,7 +437,7 @@ with st.spinner("실적 일정 불러오는 중..."):
     except Exception:
         earn = pd.DataFrame()
 if earn.empty:
-    st.caption("최근·이번 주 대형주 실적 일정을 불러오지 못했습니다 (Nasdaq 응답 없음).")
+    st.caption("최근·이번 주 대형주 실적 일정을 불러오지 못했습니다 (Yahoo 응답 없음).")
 else:
     def _surprise_color(v) -> str:
         if pd.isna(v) or v == 0:

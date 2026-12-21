@@ -167,11 +167,16 @@ def main() -> int:
     except Exception as e:
         log.exception(f"재무장관 발언 점검 실패: {e}")
         failed = True
-    try:  # 🌐 FinancialJuice '$MACRO' 실제치 글 모으기 (해외 지표 실제치 — Nasdaq 차단 대체, data/fjuice_macro.py)
+    try:  # 🌐 FinancialJuice식 ACTUAL 실제치 글 모으기 (marketfeed 채널 — 해외 지표 실제치, Nasdaq 차단 대체, data/fjuice_macro.py)
         from data import fjuice_macro
         fjuice_macro.collect()
     except Exception as e:
-        log.exception(f"FinancialJuice 수집 실패: {e}")
+        log.exception(f"marketfeed 실제치 수집 실패: {e}")
+    try:  # 📅 미국 대형주 실적 날짜 (Yahoo, 6시간마다 · 화면은 받아 둔 파일만 읽음 — data/earnings.py)
+        from data import earnings
+        earnings.refresh()
+    except Exception as e:
+        log.exception(f"실적 날짜 수집 실패: {e}")
     try:  # 🇰🇷 한국 지표 실제치: ECOS 새 값 확인 (data/ecos.py)
         from data import ecos
         for r in ecos.check():
