@@ -1,4 +1,10 @@
-"""🌐 해외·기타 지표 실제치: FinancialJuice 공개 텔레그램 채널의 '$MACRO' 글을 모아 두고 일정(ForexFactory)에 맞춰 쓴다.
+"""🌐 해외·기타 지표 실제치: 공개 텔레그램 채널 Market News Feed(t.me/s/marketfeed)의 FinancialJuice식
+'… ACTUAL x (FORECAST y, PREVIOUS z)' 글을 모아 두고 일정(ForexFactory)에 맞춰 쓴다.
+
+- 2026-12-22: 원래 읽던 t.me/s/financialjuice는 공식이 아닌 '트위터→텔레그램 자동 중계'(no affiliation)였고
+  12/18 19:50 UTC 글을 끝으로 멈춤 → 같은 FinancialJuice 글을 같은 시각에 중계하는 marketfeed(구독 4만)로 교체.
+  marketfeed는 '$MACRO' 꼬리표를 빼고 올리기도 해서 꼬리표 대신 ACTUAL·FORECAST·PREVIOUS 모양으로 고른다.
+  자체 형식('US HOUSING STARTS NOV: 1191K (EST 1250K; PREV 1309K)')은 단위가 FF와 달라(1191K ↔ 1.25M) 쓰지 않음
 
 - 2026-12-18부터 Nasdaq 캘린더가 프로그램 요청을 거부(브라우저는 열림, 봇 차단) → 해외 지표 실제치 출처가 없어짐
 - 채널 웹 미리보기(t.me/s/financialjuice)에 발표 30초 안팎으로 이런 글이 올라옴:
@@ -21,8 +27,8 @@ import requests
 
 import config
 
-CHANNEL = "https://t.me/s/financialjuice"
-STORE = config.CACHE_DIR / "fjuice_macro.json"
+CHANNEL = "https://t.me/s/marketfeed"
+STORE = config.CACHE_DIR / "marketfeed_macro.json"  # 글 번호가 채널마다 달라 FinancialJuice 저장본과 분리
 WINDOW = timedelta(minutes=40)
 EARLY = timedelta(minutes=2)  # 일정 시각보다 살짝 먼저 찍힌 글 (시계 차이)
 KEEP_DAYS = 10
@@ -47,7 +53,7 @@ _FF_WORDS = {"m/m": "MOM", "y/y": "YOY", "q/q": "QOQ", "German": "GERMAN", "Fren
 
 
 def parse(page: str) -> list[dict]:
-    """채널 웹 미리보기 HTML → [{id, time(UTC ISO), name, actual, forecast, previous}] ($MACRO 실제치 글만)."""
+    """채널 웹 미리보기 HTML → [{id, time(UTC ISO), name, actual, forecast, previous}] (ACTUAL·FORECAST·PREVIOUS 실제치 글만)."""
     out = []
     for block in page.split('<div class="tgme_widget_message_wrap')[1:]:
         pid = re.search(r'data-post="[^"/]+/(\d+)"', block)
@@ -56,7 +62,7 @@ def parse(page: str) -> list[dict]:
         if not (pid and m and tm):
             continue
         text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", m.group(1)))).strip()
-        if "$MACRO" not in text:
+        if " ACTUAL " not in text:  # '$MACRO' 꼬리표는 채널에 따라 빠지기도 함 → 아래 _POST 모양으로 판단
             continue
         text = re.sub(r"^[^A-Z0-9]*(?:BREAKING:\s*)?", "", text)
         p = _POST.match(text)

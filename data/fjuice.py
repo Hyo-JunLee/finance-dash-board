@@ -19,7 +19,7 @@ import requests
 
 import config
 
-CHANNEL = "https://t.me/s/financialjuice"
+CHANNEL = "https://t.me/s/marketfeed"  # 2026-12-22: financialjuice 중계 채널이 멈춰 같은 글을 중계하는 marketfeed로 (fjuice_macro 참고)
 STORE = config.CACHE_DIR / "fjuice_actuals.json"
 WINDOW = timedelta(minutes=40)
 NY = ZoneInfo("America/New_York")

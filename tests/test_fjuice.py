@@ -24,3 +24,11 @@ def test_fill_rows_time_and_previous_check(tmp_path, monkeypatch):
     late = [dict(rows[0], actual="&nbsp;", gmt="10:00")]       # 발표 시각보다 먼저 올라온 글은 안 씀
     fjuice.fill_nasdaq_rows(date(2026, 12, 16), late, datetime(2026, 12, 16, 10, 1, tzinfo=fjuice.NY), lambda: PAGE)
     assert late[0]["actual"] == "&nbsp;"
+
+
+def test_parse_marketfeed_pmi_page():
+    """marketfeed가 중계한 S&P PMI 예비치 (2026-12-16 09:45 ET, 앞에 🔴 표시가 붙음)."""
+    page = (Path(__file__).parent / "fixtures_marketfeed_pmi_2026-12-16.html").read_text()
+    posts = {p["kind"]: p for p in fjuice.parse(page)}
+    assert (posts["SERVICES"]["actual"], posts["SERVICES"]["previous"], posts["SERVICES"]["flash"]) == ("51.7", "53.8", True)
+    assert posts["MANUFACTURING"]["actual"] == "52.2" and posts["COMPOSITE"]["actual"] == "51.3"

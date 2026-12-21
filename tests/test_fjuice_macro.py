@@ -70,3 +70,13 @@ def test_ff_name():
     assert f.ff_name("GBP", "Retail Sales m/m") == "UK RETAIL SALES MOM"
     assert f.ff_name("EUR", "German ifo Business Climate") == "GERMAN IFO BUSINESS CLIMATE"
     assert f.ff_name("JPY", "National Core CPI y/y") == "JAPANESE NATIONAL CORE CPI YOY"
+
+
+def test_parse_marketfeed_without_macro_tag():
+    """2026-12-22~ marketfeed 채널: '$MACRO' 꼬리표 없는 ACTUAL 글도 받고, 자체 형식(EST·PREV)은 받지 않음."""
+    page = (Path(__file__).parent / "fixtures_marketfeed_2026-12-21.html").read_text()
+    posts = f.parse(page)
+    assert [(p["name"], p["actual"], p["forecast"], p["previous"]) for p in posts] == [
+        ("CHICAGO NATIONAL ACTIVITY INDEX", "-0.15", "-0.02", "-0.06")]
+    assert "US CHICAGO FED NATIONAL ACTIVITY INDEX NOV" in page.replace("&amp;", "&")  # 자체 형식 글은 페이지에 있지만 버림
+    assert f.CHANNEL.endswith("/marketfeed")
