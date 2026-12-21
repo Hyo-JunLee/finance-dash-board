@@ -213,6 +213,26 @@ def show_chart(fig) -> None:
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
 
 
+def treemap_click(fig, key: str) -> str | None:
+    """트리맵을 그리고, 방금 누른 종목(잎) 칸의 id(종목 이름)를 돌려줌 — 아니면 None (섹터·전체 칸은 확대만).
+    Plotly는 누른 칸으로 확대해 버리므로, 종목 칸을 누르면 uirevision을 올려 전체 화면으로 되돌림.
+    Streamlit은 그림이 바뀌면 새 위젯으로 보고 선택을 비움 → 클릭은 그리기 전에 지난 선택값에서 읽음
+    (덕분에 같은 칸을 다시 눌러도 새 클릭으로 잡히고, 닫은 차트가 저절로 되살아나지 않음)."""
+    tr = fig.data[0]
+    leaves = set(tr.ids) - set(tr.parents)
+    prev = st.session_state.get(key)
+    pts = list(prev.selection.points) if prev and getattr(prev, "selection", None) else []
+    last = (pts[0].get("id") or pts[0].get("label")) if pts else None
+    hit = last if last in leaves else None
+    rev_key = f"_{key}_rev"
+    if hit:
+        st.session_state[rev_key] = st.session_state.get(rev_key, 0) + 1
+    fig.update_layout(uirevision=st.session_state.get(rev_key, 0))
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False},
+                    on_select="rerun", selection_mode="points", key=key)
+    return hit
+
+
 def kpi(label: str, s, unit: str = "", decimals: int = 2, delta_unit: str | None = None,
         delta_scale: float = 1, delta_decimals: int | None = None, freq: str = "D",
         help: str | None = None, release: dict | None = None) -> None:

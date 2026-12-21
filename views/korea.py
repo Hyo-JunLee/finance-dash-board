@@ -9,7 +9,7 @@ from data.intraday import cnbc_intraday, kr_intraday, session_bounds
 from data.market import ALL_ITEMS, CNBC_KTB, SUMMARY_ITEMS, fmt_asof, get_snapshot
 from data.morning_brief import CLOSING_KINDS, load_closing, saved_note
 from ui import (CONTEXT_CSS, DOWN_COLOR, UP_COLOR, Z_ALERT, expiry_line, index_card, investor_chart, render_brief_cards,
-                returns_bar, show_chart, treemap)
+                returns_bar, show_chart, treemap, treemap_click)
 
 st.title("국내 증시")
 
@@ -274,8 +274,13 @@ with tabs[1]:
         top = top.assign(섹터=[naver_live.sector_of(c, imap, "기타") for c in top["코드"]])
     else:
         top = top.assign(섹터=top["시장"])
-    show_chart(treemap(top.assign(수익률=top["등락률"]), color_range=5, root=f"국내 시가총액 상위 {n}",
-                       price_col="종가", price_label="현재가" if use_live else "종가", krw=True))
+    clicked = treemap_click(treemap(top.assign(수익률=top["등락률"]), color_range=5, root=f"국내 시가총액 상위 {n}",
+                                    price_col="종가", price_label="현재가" if use_live else "종가", krw=True),
+                            key="kr_heat")
+    hit = top[top["종목"] == clicked] if clicked else top.iloc[:0]
+    if not hit.empty:  # 업종·전체 칸을 누른 건 무시 (확대만)
+        st.session_state["kr_chart"] = (str(hit["코드"].iloc[0]), clicked)
+        st.toast(f"📈 {clicked} 차트 → 아래 '종목 차트'")
     st.caption(f"{src} · 크기 = 시가총액, 색 = 등락률 · 묶음: "
                + ("네이버 업종 분류 (우선주는 보통주 업종)" if group == "업종" else "KOSPI/KOSDAQ")
                + " · 묶음 타일 수익률은 시총 가중 평균")

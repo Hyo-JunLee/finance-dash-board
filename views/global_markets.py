@@ -13,7 +13,7 @@ from data.intraday import cnbc_intraday, session_bounds, us_intraday, us_open_ma
 from data.market import SUMMARY_ITEMS, card_context, fmt_asof, get_snapshot
 from ui import (CONTEXT_CSS, how_to_read, DOWN_COLOR, UP_COLOR, Z_ALERT, expiry_line, index_card, line_chart, render_hl_section,
                 render_us_brief,
-                returns_bar, show_chart, term_structure_chart, treemap, candle_chart)
+                returns_bar, show_chart, term_structure_chart, treemap, treemap_click, candle_chart)
 
 RET_COLS = list(gm.PERIODS)
 COLOR_RANGE = {"1일": 3, "1주": 6, "1개월": 10, "YTD": 30, "1년": 40}  # 히트맵 색 포화 기준(±%)
@@ -209,6 +209,57 @@ def _company_news() -> None:
 
 if not config.PUBLIC_MODE:
     _company_news()
+def _remember_pick(event, q: pd.DataFrame) -> None:
+    """표에서 고른 행 → 차트 종목. 1분 갱신 때 선택이 풀려도 차트는 '닫기' 전까지 유지,
+    같은 선택이 다시 들어와도 닫은 차트를 되살리지 않음 (선택이 바뀔 때만 반영)."""
+    rows = list(event.selection.rows) if event and event.selection else []
+    pick = (q.iloc[rows[0]]["티커"], q.iloc[rows[0]]["종목"].removeprefix("⭐ ")) if rows and rows[0] < len(q) else None
+    if pick and pick != st.session_state.get("_quote_pick_seen"):
+        st.session_state["chart_stock"] = pick
+    st.session_state["_quote_pick_seen"] = pick
+
+
+def _stock_chart(state: str = "chart_stock", key: str = "") -> None:
+    """고른 종목 캔들 차트 (Yahoo, 1분 캐시 — 1분마다 갱신). state = 고른 종목이 담긴 세션 키, key = 위젯 키 꼬리표."""
+    from data import kis
+    from data.intraday import STOCK_SPANS, stock_ohlc
+    pick = st.session_state.get(state)
+    if not pick:
+        return
+    ticker, name = pick
+    with st.container(border=True):
+        h1, h2, h3 = st.columns([3, 4, 1], vertical_alignment="center")
+        h1.markdown(f"**📈 {name}** · {ticker}")
+        night = kis.available()  # 야간(주간거래) = 한투 분봉 — Yahoo엔 없음
+        spans = ["1일", *(["야간"] if night else []), *[k for k in STOCK_SPANS if k != "1일"]]
+        default = "야간" if night and gm.market_session(pd.Timestamp.now(tz=gm.NY)) == "야간" else "1일"
+        span = h2.segmented_control("기간", spans, default=default, key=f"stock_span{key}",
+                                    label_visibility="collapsed") or default
+        if h3.button("닫기", key=f"stock_close{key}", on_click=lambda: st.session_state.update({state: None})):
+            return
+        try:
+            df = kis.day_session_ohlc(ticker) if span == "야간" else stock_ohlc(ticker, span)
+        except Exception as e:
+            st.warning(f"차트를 불러오지 못했습니다: {e}")
+            return
+        if df.empty:
+            st.info("야간(주간거래) 대상 종목이 아니거나 아직 거래가 없습니다." if span == "야간" else "차트 데이터가 없습니다.")
+            return
+        intraday = span == "야간" or STOCK_SPANS[span][1].endswith("m")
+        last, first = df["Close"].iloc[-1], df["Open"].iloc[0]
+        st.caption(f"마지막 {df.index[-1]:%m/%d %H:%M}{' KST' if intraday else ''} · \\${last:,.2f} "
+                   f"(기간 시작 대비 {(last / first - 1) * 100:+.2f}%) · 고가 \\${df['High'].max():,.2f} · 저가 \\${df['Low'].min():,.2f}")
+        show_chart(candle_chart(df, intraday=intraday))
+        st.caption("Yahoo · 1일 1분봉·5일 5분봉(프리·애프터마켓 포함), 1개월 30분봉, 6개월·1년 일봉, 5년 주봉 · "
+                   "야간 = 한국투자증권 미국 주간거래 1분봉(한국 10:00\~18:00 · 서머타임 09:00\~17:00, 거래가 얇아 봉이 듬성듬성) · "
+                   "끌어서 이동, 두 번 눌러 원래 크기")
+
+
+@st.fragment(run_every="60s")  # 히트맵에서 누른 종목 차트 — 히트맵 바로 아래, 1분마다 갱신
+def _heat_chart() -> None:
+    _stock_chart("heat_chart", "_heat")
+
+
 # ── S&P 500 히트맵 ───────────────────────────────────
 h1, h2 = st.columns([3, 2], vertical_alignment="bottom")
 h1.subheader("🗺️ S&P 500 대형주 히트맵")
@@ -219,8 +270,11 @@ with st.spinner("히트맵 불러오는 중... (첫 로딩 시 시가총액 계�
 if heat.empty:
     st.warning("히트맵 데이터를 불러오지 못했습니다.")
 else:
-    st.plotly_chart(treemap(heat, COLOR_RANGE[period], price_col="현재가"), width="stretch", config={"displayModeBar": False})
-    st.caption(f"{len(heat)}개 종목 · 크기 = 시가총액(발행주식수 × 현재가) · 섹터 타일 수익률은 시총 가중 평균")
+    clicked = treemap_click(treemap(heat, COLOR_RANGE[period], price_col="현재가"), key="us_heat")
+    if clicked in gm.STOCK_SECTOR:  # 섹터·전체 칸을 누른 건 무시 (확대만)
+        st.session_state["heat_chart"] = (clicked, gm.KR_NAMES.get(clicked, clicked))
+    st.caption(f"{len(heat)}개 종목 · 크기 = 시가총액(발행주식수 × 현재가) · 섹터 타일 수익률은 시총 가중 평균 · 종목 칸을 누르면 차트")
+    _heat_chart()
 
 # ── 시장 폭: 대형주 중 이동평균 위 종목 비율 ─────────────────────
 breadth = gm.breadth_history(gm.get_closes(tuple(gm.STOCK_SECTOR), "2y"))
@@ -329,52 +383,6 @@ def _watch_editor(watch) -> None:
                 st.rerun()
         if not watch:
             st.caption("추가한 종목은 시세표 맨 위에 ⭐로 고정됨 · 기본 81개에 없는 중소형주·ETF도 가능")
-
-
-def _remember_pick(event, q: pd.DataFrame) -> None:
-    """표에서 고른 행 → 차트 종목. 1분 갱신 때 선택이 풀려도 차트는 '닫기' 전까지 유지,
-    같은 선택이 다시 들어와도 닫은 차트를 되살리지 않음 (선택이 바뀔 때만 반영)."""
-    rows = list(event.selection.rows) if event and event.selection else []
-    pick = (q.iloc[rows[0]]["티커"], q.iloc[rows[0]]["종목"].removeprefix("⭐ ")) if rows and rows[0] < len(q) else None
-    if pick and pick != st.session_state.get("_quote_pick_seen"):
-        st.session_state["chart_stock"] = pick
-    st.session_state["_quote_pick_seen"] = pick
-
-
-def _stock_chart() -> None:
-    """고른 종목 캔들 차트 (Yahoo, 1분 캐시 — 표와 함께 1분마다 갱신)."""
-    from data import kis
-    from data.intraday import STOCK_SPANS, stock_ohlc
-    pick = st.session_state.get("chart_stock")
-    if not pick:
-        return
-    ticker, name = pick
-    with st.container(border=True):
-        h1, h2, h3 = st.columns([3, 4, 1], vertical_alignment="center")
-        h1.markdown(f"**📈 {name}** · {ticker}")
-        night = kis.available()  # 야간(주간거래) = 한투 분봉 — Yahoo엔 없음
-        spans = ["1일", *(["야간"] if night else []), *[k for k in STOCK_SPANS if k != "1일"]]
-        default = "야간" if night and gm.market_session(pd.Timestamp.now(tz=gm.NY)) == "야간" else "1일"
-        span = h2.segmented_control("기간", spans, default=default, key="stock_span",
-                                    label_visibility="collapsed") or default
-        if h3.button("닫기", key="stock_close", on_click=lambda: st.session_state.update(chart_stock=None)):
-            return
-        try:
-            df = kis.day_session_ohlc(ticker) if span == "야간" else stock_ohlc(ticker, span)
-        except Exception as e:
-            st.warning(f"차트를 불러오지 못했습니다: {e}")
-            return
-        if df.empty:
-            st.info("야간(주간거래) 대상 종목이 아니거나 아직 거래가 없습니다." if span == "야간" else "차트 데이터가 없습니다.")
-            return
-        intraday = span == "야간" or STOCK_SPANS[span][1].endswith("m")
-        last, first = df["Close"].iloc[-1], df["Open"].iloc[0]
-        st.caption(f"마지막 {df.index[-1]:%m/%d %H:%M}{' KST' if intraday else ''} · ${last:,.2f} "
-                   f"(기간 시작 대비 {(last / first - 1) * 100:+.2f}%) · 고가 ${df['High'].max():,.2f} · 저가 ${df['Low'].min():,.2f}")
-        show_chart(candle_chart(df, intraday=intraday))
-        st.caption("Yahoo · 1일 1분봉·5일 5분봉(프리·애프터마켓 포함), 1개월 30분봉, 6개월·1년 일봉, 5년 주봉 · "
-                   "야간 = 한국투자증권 미국 주간거래 1분봉(한국 10:00\~18:00 · 서머타임 09:00\~17:00, 거래가 얇아 봉이 듬성듬성) · "
-                   "끌어서 이동, 두 번 눌러 원래 크기")
 
 
 @st.fragment(run_every="60s")  # 이 표만 1분마다 다시 그림 (페이지 전체는 그대로)
