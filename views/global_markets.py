@@ -13,7 +13,7 @@ from data.intraday import cnbc_intraday, session_bounds, us_intraday, us_open_ma
 from data.market import SUMMARY_ITEMS, card_context, fmt_asof, get_snapshot
 from ui import (CONTEXT_CSS, how_to_read, DOWN_COLOR, UP_COLOR, Z_ALERT, expiry_line, index_card, line_chart, render_hl_section,
                 render_us_brief,
-                returns_bar, show_chart, term_structure_chart, treemap)
+                returns_bar, show_chart, term_structure_chart, treemap, candle_chart)
 
 RET_COLS = list(gm.PERIODS)
 COLOR_RANGE = {"1일": 3, "1주": 6, "1개월": 10, "YTD": 30, "1년": 40}  # 히트맵 색 포화 기준(±%)
@@ -331,6 +331,47 @@ def _watch_editor(watch) -> None:
             st.caption("추가한 종목은 시세표 맨 위에 ⭐로 고정됨 · 기본 81개에 없는 중소형주·ETF도 가능")
 
 
+def _remember_pick(event, q: pd.DataFrame) -> None:
+    """표에서 고른 행 → 차트 종목. 1분 갱신 때 선택이 풀려도 차트는 '닫기' 전까지 유지,
+    같은 선택이 다시 들어와도 닫은 차트를 되살리지 않음 (선택이 바뀔 때만 반영)."""
+    rows = list(event.selection.rows) if event and event.selection else []
+    pick = (q.iloc[rows[0]]["티커"], q.iloc[rows[0]]["종목"].removeprefix("⭐ ")) if rows and rows[0] < len(q) else None
+    if pick and pick != st.session_state.get("_quote_pick_seen"):
+        st.session_state["chart_stock"] = pick
+    st.session_state["_quote_pick_seen"] = pick
+
+
+def _stock_chart() -> None:
+    """고른 종목 캔들 차트 (Yahoo, 1분 캐시 — 표와 함께 1분마다 갱신)."""
+    from data.intraday import STOCK_SPANS, stock_ohlc
+    pick = st.session_state.get("chart_stock")
+    if not pick:
+        return
+    ticker, name = pick
+    with st.container(border=True):
+        h1, h2, h3 = st.columns([3, 4, 1], vertical_alignment="center")
+        h1.markdown(f"**📈 {name}** · {ticker}")
+        span = h2.segmented_control("기간", list(STOCK_SPANS), default="1일", key="stock_span",
+                                    label_visibility="collapsed") or "1일"
+        if h3.button("닫기", key="stock_close", on_click=lambda: st.session_state.update(chart_stock=None)):
+            return
+        try:
+            df = stock_ohlc(ticker, span)
+        except Exception as e:
+            st.warning(f"차트를 불러오지 못했습니다: {e}")
+            return
+        if df.empty:
+            st.info("차트 데이터가 없습니다.")
+            return
+        intraday = STOCK_SPANS[span][1].endswith("m")
+        last, first = df["Close"].iloc[-1], df["Open"].iloc[0]
+        st.caption(f"마지막 {df.index[-1]:%m/%d %H:%M}{' KST' if intraday else ''} · ${last:,.2f} "
+                   f"(기간 시작 대비 {(last / first - 1) * 100:+.2f}%) · 고가 ${df['High'].max():,.2f} · 저가 ${df['Low'].min():,.2f}")
+        show_chart(candle_chart(df, intraday=intraday))
+        st.caption("Yahoo · 1일 1분봉·5일 5분봉(프리·애프터마켓 포함), 1개월 30분봉, 6개월·1년 일봉, 5년 주봉 · "
+                   "야간 거래는 없음 · 끌어서 이동, 두 번 눌러 원래 크기")
+
+
 @st.fragment(run_every="60s")  # 이 표만 1분마다 다시 그림 (페이지 전체는 그대로)
 def _quote_section() -> None:
     q1, q2 = st.columns([3, 2], vertical_alignment="bottom")
@@ -370,21 +411,26 @@ def _quote_section() -> None:
                  ["종목", "등락률", "현재가", "전일 대비", "티커", "섹터", "시가총액($bn)", "상태", "기준 시각"])
         if session == "휴장":  # 휴장엔 직전 애프터마켓 마지막 체결을 보여 줌 (정규장엔 늘 비어 있어 숨김)
             order += ["시간외 등락률", "시간외 가격", "시간외 시각", "시간외 구분"]
-        st.dataframe(
+        q = q.reset_index(drop=True)
+        event = st.dataframe(
             q.style.map(_ret_color, subset=["전일 대비", "등락률", "시간외 등락률"])
             .format({"현재가": "${:,.2f}", "전일 대비": "{:+,.2f}", "등락률": "{:+.2f}%", "시가총액($bn)": "{:,.0f}",
                      "시간외 가격": "${:,.2f}", "시간외 등락률": "{:+.2f}%",
                      "기준 시각": "{:%m/%d %H:%M}", "시간외 시각": "{:%m/%d %H:%M}"}, na_rep="-"),
             hide_index=True, width="stretch", height=min(38 + 35 * len(q), 38 + 35 * 15), column_order=order,
             column_config={"종목": st.column_config.TextColumn(pinned=True)},
+            on_select="rerun", selection_mode="single-row", key=f"quote_table_{group}_{search}",
         )
+        _remember_pick(event, q)
         if extended:  # 시간외엔 '장중'이 아니라 그 세션에 체결이 있는 종목 수
             live = f" · {session} 체결 {quotes['시간외 가격'].notna().sum()}개"
         elif session == "정규장":
             live = f" · 장중 {(quotes['상태'] != '마감').sum()}개"
         else:
             live = ""
-        st.caption(f"{len(q)}개 종목 · 전 거래일 정규장 종가 대비{live} · 열 제목을 누르면 정렬 · 1분마다 자동 갱신")
+        st.caption(f"{len(q)}개 종목 · 전 거래일 정규장 종가 대비{live} · 열 제목을 누르면 정렬 · "
+                   "행 왼쪽 칸을 누르면 아래에 차트 · 1분마다 자동 갱신")
+        _stock_chart()
         how_to_read(
             "기준 시각은 한국 시간 · 장중은 Yahoo 1분봉 최신값 (최대 15분 지연), 마감은 뉴욕 16:00 종가 · TSMC는 뉴욕 상장 ADR(TSM)",
             "**시간외**: 애프터마켓(뉴욕 16:00\\~20:00, 한국 06:00\\~10:00 · 서머타임 05:00\\~09:00)은 그날 정규장 종가 대비, "

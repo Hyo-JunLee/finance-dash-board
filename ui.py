@@ -1652,3 +1652,30 @@ def calendar_html(view: pd.DataFrame, now: pd.Timestamp) -> str:
         body = "".join(cells[d]) or '<div class="wc-empty">일정 없음</div>'
         out.append(f'<div class="wc-day{" today" if is_today else ""}">{head}{body}</div>')
     return _WC_CSS + '<div class="wc-grid">' + "".join(out) + "</div>"
+
+
+def candle_chart(df, title: str | None = None, intraday: bool = True, height: int = 420):
+    """캔들 + 거래량 (오르면 빨강·내리면 파랑). 분봉은 장 사이 빈 시간(밤·주말)을 접어 붙임."""
+    import plotly.graph_objects as go
+    from plotly.subplots import make_subplots
+
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.76, 0.24], vertical_spacing=0.03)
+    fig.add_candlestick(x=df.index, open=df["Open"], high=df["High"], low=df["Low"], close=df["Close"], name="",
+                        increasing=dict(line=dict(color=UP_COLOR), fillcolor=UP_COLOR),
+                        decreasing=dict(line=dict(color=DOWN_COLOR), fillcolor=DOWN_COLOR), row=1, col=1)
+    colors = [UP_COLOR if c >= o else DOWN_COLOR for o, c in zip(df["Open"], df["Close"])]
+    fig.add_bar(x=df.index, y=df["Volume"], marker_color=colors, opacity=0.55, name="거래량",
+                hovertemplate="%{y:,.0f}<extra>거래량</extra>", row=2, col=1)
+    if len(df) > 1:
+        step = df.index.to_series().diff().median()
+        big = 3 * step if intraday else pd.Timedelta(days=3) * (step / pd.Timedelta(days=1))  # 일봉: 주말 넘는 휴일
+        gaps = [(a + step, b) for a, b in zip(df.index[:-1], df.index[1:]) if b - a > big]
+        breaks = [dict(bounds=[a, b]) for a, b in gaps] + ([] if intraday else [dict(bounds=["sat", "mon"])])
+        fig.update_xaxes(rangebreaks=breaks)
+    fig.update_layout(height=height, margin=dict(l=8, r=56, t=36 if title else 8, b=8), showlegend=False,
+                      title=dict(text=title, font=dict(size=14)) if title else None,
+                      xaxis_rangeslider_visible=False, hovermode="x unified", dragmode="pan")
+    fig.update_yaxes(side="right", row=1, col=1, tickformat=",.2f")
+    fig.update_yaxes(side="right", row=2, col=1, tickformat="~s")
+    fig.update_xaxes(tickformat="%m/%d %H:%M" if intraday else "%y/%m/%d")
+    return fig

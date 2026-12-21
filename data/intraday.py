@@ -171,3 +171,28 @@ def spread(a: pd.Series, b: pd.Series, tolerance: pd.Timedelta = pd.Timedelta(mi
         return pd.Series(dtype=float)
     b_on_a = b.sort_index().reindex(a.index, method="ffill", tolerance=tolerance)
     return (a - b_on_a).dropna()
+
+
+# ── 종목 캔들 차트 (미국 증시 > 주요 종목 시세에서 행을 누르면) ──
+# 기간 → (Yahoo period, interval, 시간외 포함). 1분봉은 최근 8일·분봉은 최근 60일까지만 있어 기간마다 봉 크기를 바꿈
+STOCK_SPANS = {"1일": ("1d", "1m", True), "5일": ("5d", "5m", True), "1개월": ("1mo", "30m", False),
+               "6개월": ("6mo", "1d", False), "1년": ("1y", "1d", False), "5년": ("5y", "1wk", False)}
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def stock_ohlc(ticker: str, span: str) -> pd.DataFrame:
+    """[Open, High, Low, Close, Volume] (분봉은 한국 시각, 시간대 없음). 1일·5일은 프리·애프터마켓 포함."""
+    import yfinance as yf
+    period, interval, prepost = STOCK_SPANS[span]
+    df = yf.download(ticker, period=period, interval=interval, prepost=prepost, progress=False,
+                     auto_adjust=False, threads=False)
+    if df is None or df.empty:
+        return pd.DataFrame()
+    if isinstance(df.columns, pd.MultiIndex):
+        df = df.xs(ticker, axis=1, level=-1) if ticker in df.columns.get_level_values(-1) else df.droplevel(-1, axis=1)
+    df = df[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
+    if interval.endswith("m"):
+        df.index = df.index.tz_convert(KST).tz_localize(None)
+    elif df.index.tz is not None:
+        df.index = df.index.tz_localize(None)
+    return df
