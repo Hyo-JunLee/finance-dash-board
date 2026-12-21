@@ -149,3 +149,68 @@ def night_session() -> tuple[dict, pd.Series]:
     if last is None or last[1].empty:
         raise RuntimeError("야간선물 데이터 없음 (주간 마감~야간 개장 사이이고 저장된 직전 세션도 없음)")
     return last
+
+
+# ── 미국 주식 주간거래(대시보드 '야간' 세션: 한국 낮 10:00~18:00 · 서머타임 09:00~17:00) 분봉 ──
+# 해외주식분봉조회(HHDFS76950200), 거래소 코드 BAQ(나스닥)·BAY(뉴욕)·BAA(아멕스) = 주간거래. Yahoo엔 이 세션이 없음
+# 한 번에 120개 → 1분봉 한 세션(480개)은 다섯 번 (다음 조회: NEXT=1, KEYB=직전 응답 마지막 봉 현지 일시) (2026-12-21 확인)
+DAY_EXCD = ("BAQ", "BAY", "BAA")
+EXCD_FILE = config.CACHE_DIR / "kis_day_excd.json"  # 종목 → 주간거래 거래소 코드 (한 번 찾으면 저장)
+
+
+def _oget(params: dict) -> dict:
+    headers = {"authorization": f"Bearer {_token()}", "appkey": config.KIS_APP_KEY,
+               "appsecret": config.KIS_APP_SECRET, "tr_id": "HHDFS76950200", "custtype": "P"}
+    j = requests.get(f"{config.KIS_BASE_URL}/uapi/overseas-price/v1/quotations/inquire-time-itemchartprice",
+                     headers=headers, params=params, timeout=10).json()
+    if j.get("rt_cd") != "0":
+        raise RuntimeError(f"한투 HHDFS76950200: {j.get('msg1')}")
+    return j
+
+
+def _day_bars(excd: str, sym: str, prev_day: bool, pages: int = 6, get=None) -> list[dict]:
+    get = get or _oget
+    p = {"AUTH": "", "EXCD": excd, "SYMB": sym, "NMIN": "1", "PINC": "1" if prev_day else "0", "NEXT": "",
+         "NREC": "120", "FILL": "", "KEYB": ""}
+    out = []
+    for _ in range(pages):
+        j = get(p)
+        rows = j.get("output2") or []
+        out += rows
+        if not rows or (j.get("output1") or {}).get("next") != "1":
+            break
+        p.update(NEXT="1", KEYB=rows[-1]["xymd"] + rows[-1]["xhms"])
+    return out
+
+
+def bars_frame(rows: list[dict]) -> pd.DataFrame:
+    """분봉 행 → [Open, High, Low, Close, Volume] (한국 시각, 가장 최근 세션 날짜만)."""
+    if not rows:
+        return pd.DataFrame()
+    df = pd.DataFrame({
+        "t": [pd.Timestamp(f"{r['kymd']} {r['khms'][:2]}:{r['khms'][2:4]}:{r['khms'][4:]}") for r in rows],
+        "Open": [_f(r["open"]) for r in rows], "High": [_f(r["high"]) for r in rows],
+        "Low": [_f(r["low"]) for r in rows], "Close": [_f(r["last"]) for r in rows],
+        "Volume": [_f(r["evol"] or 0) for r in rows],
+    }).drop_duplicates("t").set_index("t").sort_index()
+    last_day = df.index[-1].normalize()
+    return df[df.index.normalize() == last_day]
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def day_session_ohlc(ticker: str) -> pd.DataFrame:
+    """미국 주식 주간거래 1분봉 (오늘 세션, 아직 시작 전이면 직전 세션). 주간거래 종목이 아니면 빈 표."""
+    sym = ticker.replace("-", "/")  # BRK-B → BRK/B
+    try:
+        saved = json.loads(EXCD_FILE.read_text())
+    except Exception:
+        saved = {}
+    order = ([saved[ticker]] if ticker in saved else []) + [x for x in DAY_EXCD if x != saved.get(ticker)]
+    for excd in order:
+        rows = _day_bars(excd, sym, prev_day=False) or _day_bars(excd, sym, prev_day=True)
+        if rows:
+            if saved.get(ticker) != excd:
+                saved[ticker] = excd
+                EXCD_FILE.write_text(json.dumps(saved))
+            return bars_frame(rows)
+    return pd.DataFrame()

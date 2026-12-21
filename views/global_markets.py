@@ -343,6 +343,7 @@ def _remember_pick(event, q: pd.DataFrame) -> None:
 
 def _stock_chart() -> None:
     """고른 종목 캔들 차트 (Yahoo, 1분 캐시 — 표와 함께 1분마다 갱신)."""
+    from data import kis
     from data.intraday import STOCK_SPANS, stock_ohlc
     pick = st.session_state.get("chart_stock")
     if not pick:
@@ -351,25 +352,29 @@ def _stock_chart() -> None:
     with st.container(border=True):
         h1, h2, h3 = st.columns([3, 4, 1], vertical_alignment="center")
         h1.markdown(f"**📈 {name}** · {ticker}")
-        span = h2.segmented_control("기간", list(STOCK_SPANS), default="1일", key="stock_span",
-                                    label_visibility="collapsed") or "1일"
+        night = kis.available()  # 야간(주간거래) = 한투 분봉 — Yahoo엔 없음
+        spans = ["1일", *(["야간"] if night else []), *[k for k in STOCK_SPANS if k != "1일"]]
+        default = "야간" if night and gm.market_session(pd.Timestamp.now(tz=gm.NY)) == "야간" else "1일"
+        span = h2.segmented_control("기간", spans, default=default, key="stock_span",
+                                    label_visibility="collapsed") or default
         if h3.button("닫기", key="stock_close", on_click=lambda: st.session_state.update(chart_stock=None)):
             return
         try:
-            df = stock_ohlc(ticker, span)
+            df = kis.day_session_ohlc(ticker) if span == "야간" else stock_ohlc(ticker, span)
         except Exception as e:
             st.warning(f"차트를 불러오지 못했습니다: {e}")
             return
         if df.empty:
-            st.info("차트 데이터가 없습니다.")
+            st.info("야간(주간거래) 대상 종목이 아니거나 아직 거래가 없습니다." if span == "야간" else "차트 데이터가 없습니다.")
             return
-        intraday = STOCK_SPANS[span][1].endswith("m")
+        intraday = span == "야간" or STOCK_SPANS[span][1].endswith("m")
         last, first = df["Close"].iloc[-1], df["Open"].iloc[0]
         st.caption(f"마지막 {df.index[-1]:%m/%d %H:%M}{' KST' if intraday else ''} · ${last:,.2f} "
                    f"(기간 시작 대비 {(last / first - 1) * 100:+.2f}%) · 고가 ${df['High'].max():,.2f} · 저가 ${df['Low'].min():,.2f}")
         show_chart(candle_chart(df, intraday=intraday))
         st.caption("Yahoo · 1일 1분봉·5일 5분봉(프리·애프터마켓 포함), 1개월 30분봉, 6개월·1년 일봉, 5년 주봉 · "
-                   "야간 거래는 없음 · 끌어서 이동, 두 번 눌러 원래 크기")
+                   "야간 = 한국투자증권 미국 주간거래 1분봉(한국 10:00\~18:00 · 서머타임 09:00\~17:00, 거래가 얇아 봉이 듬성듬성) · "
+                   "끌어서 이동, 두 번 눌러 원래 크기")
 
 
 @st.fragment(run_every="60s")  # 이 표만 1분마다 다시 그림 (페이지 전체는 그대로)
