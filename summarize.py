@@ -6,6 +6,8 @@
 3) 바이사이드 관점 5개 채널 최근 24시간 글 → '무엇이 일어났나'가 아니라 논지·시장 반영과의 차이·확인/반증 신호
 4) 10년물 판단 (매일 아님: 주간 정기·이벤트 때 alerts.py → data/bond_view_schedule.py, 수동은 --insight) → 규칙 기반 분해를 근거로 받아 맥락까지 보고 쉬운 말로 판단 + 규칙과 일치 여부 기록
 5) 미국 기업 뉴스 (아침 08:30 회차만) 삼성 글로벌 AI/SW + 하나 글로벌 기업분석 데일리 뉴스 → 기업·테마별 5~10개, 미국 티커
+6) 밤사이 정리 (화~토 00:00 개장 직후 · 06:30 마감 후) 시장 숫자·대형주 등락·지표·해외 헤드라인 → 미국 증시·금리·매크로 3~4줄
+   한화 아침 시황 원문이 올라오기 전(보통 08:05~08:50)·공휴일에 데일리 브리핑 아침 시황 카드를 채움
 
 - API 키 대신 이 맥에 로그인된 Claude Code(`claude -p`)를 써서 별도 결제 없이 구독 사용 한도에서 처리
 - 도구는 모두 끄고(--tools ""), MCP도 불러오지 않으며(--strict-mcp-config), 정해진 JSON 형식으로만 받는다
@@ -650,6 +652,144 @@ def summarize_bond_view(reason: str = "수동 실행") -> None:
              + f" · {meta.get('duration_ms', 0) / 1000:.0f}초")
 
 
+# ── 6) 밤사이 정리 (데일리 브리핑 › 아침 시황, 한화 원문 전·공휴일용) ─────────
+OVERNIGHT_SLOTS = ((0, 0), (6, 30))  # 개장 직후 · 마감 후 (서머타임엔 22:30 개장·05:00 마감이라 둘 다 30분+ 여유)
+OVERNIGHT_WINDOW_HOURS = 14          # 06:30 회차 = 전날 16:30부터 (한국 장 마감 뒤 ~ 미국장 마감)
+OVERNIGHT_CATCHUP_HOURS = 3          # 맥이 잠들어 놓쳤으면 3시간 안에만 따라잡음 (더 늦으면 '밤사이'가 아님)
+OVERNIGHT_CATCHUP_STATE = config.CACHE_DIR / "overnight_catchup.json"
+OVERNIGHT_MAX_NEWS = 260
+OVERNIGHT_TOPICS = ["미국 증시", "금리·달러", "지표·연준", "원자재", "기타"]
+OVERNIGHT_SYSTEM = """너는 아침 시황을 쓰는 증권사 리서치 에디터다. 한국 투자자가 아침에 훑어볼 '밤사이 미국 시장 정리'를 한국어로 쓴다.
+입력: 지금 시각과 미국 장 상태, 시장 숫자, 대형주 등락 상하위, 밤사이 발표된 지표, 다가오는 일정, 해외 뉴스 헤드라인(id 포함).
+
+규칙
+- lines는 3~4개. 순서는 미국 증시 → 금리·달러 → 지표·연준(있을 때) → 원자재(크게 움직였을 때). 중요하지 않으면 뺀다.
+- 각 줄은 1~2문장, 90자 안팎. 숫자는 '시장 숫자'·'대형주 등락'·'지표'에 있는 값만 그대로 쓴다. 새로 계산하지 않는다.
+- 원인은 헤드라인에 근거가 있을 때만 쓰고 그 헤드라인 id를 source_ids에 넣는다. 근거가 없으면 원인을 지어내지 않고 숫자만 쓴다.
+  여러 원인이 섞였으면 '~와 ~가 겹침'처럼 쓰고 하나로 단정하지 않는다.
+- 장이 아직 진행 중이면(장 상태가 정규장) '장중'임을 밝히고 마감처럼 쓰지 않는다. 마감 뒤면 종가 기준으로 쓴다.
+- headline은 밤사이 전체를 한 문장(50자 이내)으로.
+- watch는 오늘(한국 시간) 볼 일정 하나를 짧게 (예: "12/22 22:30 미국 GDP 확정치"). 없으면 빈 문자열.
+- 문체: 개조식 명사형 종결("~음.", "~함.", "~임.", "~됨."). 경어체·평서체(~했다) 금지.
+- 연예·스포츠·생활 기사는 무시한다. 투자 권유를 하지 않는다. 없는 id를 만들지 않는다."""
+OVERNIGHT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "headline": {"type": "string"},
+        "lines": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"topic": {"type": "string", "enum": OVERNIGHT_TOPICS}, "text": {"type": "string"},
+                           "source_ids": {"type": "array", "items": {"type": "string"}}},
+            "required": ["topic", "text", "source_ids"], "additionalProperties": False}},
+        "watch": {"type": "string"},
+    },
+    "required": ["headline", "lines", "watch"], "additionalProperties": False,
+}
+
+
+def overnight_slot(now: datetime) -> datetime | None:
+    """지금 돌릴 밤사이 정리 회차 (화~토 00:00·06:30 = 미국 월~금 장). 회차에서 3시간이 지났으면 None."""
+    slot = due_slot(now, OVERNIGHT_SLOTS)
+    if slot.weekday() not in (1, 2, 3, 4, 5) or now - slot > timedelta(hours=OVERNIGHT_CATCHUP_HOURS):
+        return None
+    return slot
+
+
+def _market_lines() -> str:
+    from data.market import get_snapshot
+    out = []
+    for key, name in (("spx", "S&P 500"), ("ndx", "나스닥"), ("vix", "VIX"), ("us2y", "미 2년물"), ("us10y", "미 10년물"),
+                      ("dxy", "달러인덱스"), ("usdkrw", "원/달러"), ("wti", "WTI"), ("gold", "금"), ("btc", "비트코인")):
+        try:
+            x = get_snapshot(key)
+        except Exception:
+            x = None
+        if not x:
+            continue
+        if x["kind"] == "rate":
+            out.append(f"- {name} {x['last']:.3f}% ({x['chg'] * 100:+.1f}bp)")
+        else:
+            out.append(f"- {name} {x['last']:,.2f} ({x['pct']:+.2f}%)")
+    return "\n".join(out) or "- (불러오기 실패)"
+
+
+def _movers_text(n: int = 6) -> str:
+    from data.global_markets import quote_table
+    q = quote_table()
+    if q.empty:
+        return "- (불러오기 실패)"
+    q = q[~q["섹터"].str.contains("ETF", na=False)]  # 레버리지·인버스 ETF는 빼고 개별 종목만
+    q = q.dropna(subset=["등락률"]).sort_values("등락률")
+    fmt = lambda r: f"{r['종목']}({r['티커']}, {r['세부 업종'] or r['섹터']}) {r['등락률']:+.2f}%"
+    return ("상승: " + ", ".join(fmt(r) for _, r in q.tail(n)[::-1].iterrows()) + "\n"
+            + "하락: " + ", ".join(fmt(r) for _, r in q.head(n).iterrows()))
+
+
+def _released_text(since: pd.Timestamp) -> str:
+    from data.econ_calendar import get_recent_indicators
+    r = get_recent_indicators()
+    r = r[pd.to_datetime(r["발표"]) >= since.normalize()].sort_values("발표", ascending=False)
+    return "\n".join(f"- {x['지표']}: {x['최신']} (예상 {x['예상'] or '-'}, {x['서프라이즈'] or '-'})"
+                     for _, x in r.iterrows()) or "- 없음"
+
+
+def summarize_overnight() -> None:
+    from data.global_markets import NY, market_session
+    now = pd.Timestamp.now()
+    since = now - pd.Timedelta(hours=OVERNIGHT_WINDOW_HOURS)
+    session = market_session(pd.Timestamp.now(tz=NY))
+    news = get_news()
+    news = news[(news["time"] >= since) & (news["category"] != "국내")].sort_values("time").tail(OVERNIGHT_MAX_NEWS)
+    news = news.reset_index(drop=True)
+    news["id"] = [f"H{i}" for i in range(1, len(news) + 1)]
+    log.info(f"[밤사이] 최근 {OVERNIGHT_WINDOW_HOURS}시간 해외 헤드라인 {len(news)}건 · 미국 {session}")
+    if news.empty:
+        raise RuntimeError("해외 헤드라인 0건 (네트워크·피드 문제로 보임) — 직전 정리를 그대로 둡니다")
+    sections = {
+        "지금": f"{now:%Y-%m-%d %H:%M} (한국 시간) · 미국 장 상태: {session}",
+        "시장 숫자 (전일 대비)": _market_lines(),
+        "대형주 등락 상하위 (전일 종가 대비)": _movers_text(),
+        "밤사이 발표된 지표": _released_text(since),
+        "다가오는 일정 (24시간)": _calendar_text(hours=24),
+        "해외 뉴스 헤드라인": "\n".join(f"[{r.id}] ({r.source}) {r.title}" for r in news.itertuples()),
+    }
+    text = "\n\n".join(f"[{k}]\n{v}" for k, v in sections.items())
+    data, meta = run_claude(OVERNIGHT_SYSTEM, OVERNIGHT_SCHEMA, text, "아래 자료로 규칙에 따라 밤사이 정리를 JSON으로만 답하라.")
+
+    by_id = news.set_index("id")
+    lines = []
+    for ln in data.get("lines", []):
+        ids = [i for i in dict.fromkeys(ln.get("source_ids", [])) if i in by_id.index]  # 없는 id는 버림
+        lines.append({"topic": ln["topic"], "text": ln["text"].strip(),
+                      "sources": [{"title": a.title, "source": a.source, "time": a.time.strftime("%Y-%m-%d %H:%M"),
+                                   "link": a.link} for a in by_id.loc[ids].head(3).itertuples()]})
+    if not lines:
+        raise RuntimeError("밤사이 정리 줄이 비어 있음 — 직전 정리를 그대로 둡니다")
+    payload = {"generated_at": now.strftime("%Y-%m-%d %H:%M"), "session": session,
+               "headline": data["headline"].strip(), "lines": lines, "watch": data.get("watch", "").strip(),
+               "article_count": len(news), "model": MODEL, "meta": meta}
+    save(config.OVERNIGHT_FILE, "overnight_summaries.jsonl", payload)
+    log.info(f"[밤사이] {len(lines)}줄 · {meta.get('duration_ms', 0) / 1000:.0f}초")
+
+
+def run_overnight_catchup(now: datetime) -> None:
+    """--catchup 때: 밤사이 정리 회차가 아직 성공 전이면 실행 (회차당 시도 상한, 인터넷 없으면 다음 점검으로)."""
+    slot = overnight_slot(now)
+    f = config.OVERNIGHT_FILE
+    if slot is None or (f.exists() and datetime.fromtimestamp(f.stat().st_mtime) >= slot):
+        return
+    if _catchup_attempts(slot, path=OVERNIGHT_CATCHUP_STATE) >= CATCHUP_MAX_ATTEMPTS:
+        return
+    if not wait_for_network(timeout=60):
+        return
+    _catchup_attempts(slot, add=1, path=OVERNIGHT_CATCHUP_STATE)
+    log.info(f"=== 밤사이 정리 ({slot:%m/%d %H:%M} 회차) ===")
+    try:
+        summarize_overnight()
+    except Exception as e:
+        log.exception(f"summarize_overnight 실패: {e}")
+
+
 def wait_for_network(host: str = "t.me", timeout: int = 300) -> bool:
     """잠자기에서 깨어난 직후 실행되면 아직 인터넷이 안 붙어 있다 → 이름 풀이가 될 때까지 최대 5분 기다린다."""
     import socket
@@ -720,15 +860,16 @@ def pending_jobs(slot: datetime, jobs: list) -> list:
     return [j for j in jobs if not done(j)]
 
 
-def _catchup_attempts(slot: datetime, add: int = 0) -> int:
+def _catchup_attempts(slot: datetime, add: int = 0, path: Path | None = None) -> int:
+    path = path or CATCHUP_STATE
     key = slot.isoformat(timespec="minutes")
     try:
-        state = json.loads(CATCHUP_STATE.read_text())
+        state = json.loads(path.read_text())
     except Exception:
         state = {}
     n = (state.get("attempts", 0) if state.get("slot") == key else 0) + add
     if add:
-        CATCHUP_STATE.write_text(json.dumps({"slot": key, "attempts": n}))
+        path.write_text(json.dumps({"slot": key, "attempts": n}))
     return n
 
 
@@ -736,6 +877,12 @@ def main() -> int:
     """기본: 가장 최근 회차의 작업을 모두 실행.
     --catchup: 그 회차에 아직 성공하지 못한 작업만 실행 (launchd가 정시 + 10분마다 호출 — 맥이 꺼져 있거나
     인터넷 없이 깨어나 정시 실행이 실패해도 연결되면 따라잡는다). 할 일이 없으면 조용히 끝낸다."""
+    if "--overnight" in sys.argv:  # 수동: 밤사이 정리만
+        wait_for_network()
+        summarize_overnight()
+        return 0
+    if "--catchup" in sys.argv:
+        run_overnight_catchup(datetime.now())
     slot = due_slot(datetime.now())
     jobs = slot_jobs(slot)
     if "--insight" in sys.argv and summarize_bond_view not in jobs:

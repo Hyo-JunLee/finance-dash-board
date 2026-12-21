@@ -88,6 +88,27 @@ def _esc(text: str) -> str:
     return text.replace("$", "\\$").replace("~", "\\~")  # 달러·물결이 수식·취소선으로 바뀌지 않게
 
 
+def _overnight(expanded: bool) -> None:
+    """밤사이 정리 (AI, 00:00 개장 직후 · 06:30 마감 후). 원문이 없으면 펼쳐서, 있으면 접힌 칸으로."""
+    from data.morning_brief import load_overnight
+    d = load_overnight()
+    if not d:
+        return
+    stage = "장중" if d.get("session") == "정규장" else "개장 전" if d.get("session") in ("프리마켓", "야간") else "마감 후"
+    with st.expander(f"🤖 밤사이 정리 · {d['generated_at'][5:16].replace('-', '/')} ({stage}) · AI 요약", expanded=expanded):
+        st.markdown(f"**{_esc(d['headline'])}**")
+        for ln in d["lines"]:
+            first = {}
+            for x in ln["sources"]:  # 같은 매체는 첫 기사 하나만
+                first.setdefault(x["source"], x["link"])
+            src = " ".join(f"[{name}]({link})" for name, link in first.items())
+            st.markdown(f"- **{ln['topic']}** · {_esc(ln['text'])}" + (f" <small>{src}</small>" if src else ""),
+                        unsafe_allow_html=True)
+        if d.get("watch"):
+            st.markdown(f"- **오늘 볼 것** · {_esc(d['watch'])}")
+        st.caption(f"해외 헤드라인 {d.get('article_count', 0)}건·시장 숫자로 AI가 정리 (원문 아님) · 00:00 개장 직후 · 06:30 마감 후 갱신")
+
+
 def _morning_brief() -> None:
     from data.morning_brief import HANWHA_KINDS, load_brief, numbers_line, plan, saved_note
     kind, day = plan(datetime.now())
@@ -100,14 +121,17 @@ def _morning_brief() -> None:
                 st.markdown(_esc(numbers_line()))
                 st.caption("한화 아침 시황 원문 대기 중 (보통 08:05\\~08:50 게시, 공휴일엔 없음) · 위 숫자는 대시보드 데이터"
                            + (f" · :orange[채널 읽기 실패: {brief['error'][:80]}]" if brief.get("error") else ""))
+                _overnight(expanded=True)
                 return
             render_brief_cards(cards, HANWHA_KINDS)
+            _overnight(expanded=False)
         else:
             f = brief.get("ficc")
             st.markdown(f"**☀️ 주말 시황** · 금요일 미국장 마감  \n{_esc(numbers_line())}")
             if not f:
                 st.caption("@ehdwl FICC 원문 대기 중 (보통 토요일 06:30경 게시) · 위 숫자는 대시보드 데이터"
                            + (f" · :orange[채널 읽기 실패: {brief['error'][:80]}]" if brief.get("error") else ""))
+                _overnight(expanded=True)
                 return
             st.markdown(f"**FICC: {_esc(f['title'])}**")
             if not config.PUBLIC_MODE:
@@ -118,6 +142,7 @@ def _morning_brief() -> None:
                         for para in f["rest"]:
                             st.markdown(f"<small>{_esc(para)}</small>", unsafe_allow_html=True)
             st.caption(f"[원문 · {f['time']:%m/%d %H:%M}]({f['link']}) · 숫자 줄은 대시보드 데이터" + saved_note(brief))
+            _overnight(expanded=False)
 
 
 _morning_brief()

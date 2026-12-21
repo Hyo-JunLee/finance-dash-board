@@ -206,8 +206,21 @@ def numbers_line() -> str:
             s = get_snapshot(key)
         except Exception:
             continue
+        if not s:  # 시세 하나를 못 받아도(None) 페이지가 죽지 않게 그 항목만 뺌
+            continue
         if s["kind"] == "rate":
             parts.append(f"{name} {s['last']:.3f}% ({s['chg'] * 100:+.1f}bp)")
         else:
             parts.append(f"{name} {s['last']:,.2f} ({s['pct']:+.2f}%)")
     return " · ".join(parts)
+
+
+def load_overnight(now: datetime | None = None, max_age_hours: int = 12) -> dict | None:
+    """summarize.py가 00:00·06:30에 만드는 밤사이 정리 (AI). 12시간 넘게 지난 것(전날 아침 것 등)은 None."""
+    import json
+    try:
+        d = json.loads(config.OVERNIGHT_FILE.read_text())
+        made = datetime.fromisoformat(d["generated_at"])
+    except Exception:
+        return None
+    return d if (now or datetime.now()) - made <= timedelta(hours=max_age_hours) else None

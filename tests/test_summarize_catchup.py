@@ -131,3 +131,27 @@ def test_new_since_last(tmp_path, monkeypatch):
     assert sm.new_since_last(news) == 2
     monkeypatch.setattr(sm.config, "NEWS_SUMMARY_FILE", tmp_path / "none.json")
     assert sm.new_since_last(news) is None
+
+
+def test_overnight_slot_weekdays_and_window():
+    """밤사이 정리: 화~토 00:00·06:30 (미국 월~금 장), 회차 3시간 안에만."""
+    from datetime import datetime
+    import summarize as S
+    assert S.overnight_slot(datetime(2026, 12, 22, 0, 5)) == datetime(2026, 12, 22, 0, 0)    # 화 00:05
+    assert S.overnight_slot(datetime(2026, 12, 22, 6, 40)) == datetime(2026, 12, 22, 6, 30)  # 화 06:40
+    assert S.overnight_slot(datetime(2026, 12, 22, 9, 40)) is None                           # 3시간 지남
+    assert S.overnight_slot(datetime(2026, 12, 21, 0, 5)) is None                            # 월 = 미국 일요일 밤
+    assert S.overnight_slot(datetime(2026, 12, 26, 6, 35)) == datetime(2026, 12, 26, 6, 30)  # 토 = 미국 금요일 장
+    assert S.overnight_slot(datetime(2026, 12, 27, 0, 10)) is None                           # 일
+
+
+def test_load_overnight_age(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime
+    import config
+    from data import morning_brief as mb
+    f = tmp_path / "o.json"
+    f.write_text(json.dumps({"generated_at": "2026-12-22 06:30", "headline": "h", "lines": []}))
+    monkeypatch.setattr(config, "OVERNIGHT_FILE", f)
+    assert mb.load_overnight(datetime(2026, 12, 22, 8, 0))["headline"] == "h"
+    assert mb.load_overnight(datetime(2026, 12, 22, 19, 0)) is None  # 12시간 넘게 지남
