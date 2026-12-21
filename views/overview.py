@@ -95,7 +95,7 @@ def _overnight(expanded: bool) -> None:
     if not d:
         return
     title = d.get("title") or "밤사이 정리"
-    with st.expander(f"🌙 {title} · {d['generated_at'][11:16]} 작성 · AI 요약", expanded=expanded):
+    with st.expander(f"{title} · {d['generated_at'][11:16]} 작성 · AI 요약", expanded=expanded):
         st.markdown(f"**{_esc(d['headline'])}**")
         for ln in d["lines"]:
             first = {}

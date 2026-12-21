@@ -163,3 +163,29 @@ def test_overnight_title_uses_us_trading_date():
     ny = pd.Timestamp("2026-12-21 10:05", tz="America/New_York")  # 한국 12/22(화) 00:05
     assert S.overnight_title(ny, "정규장") == "12/21(월) 미 증시 장 초반 정리"
     assert S.overnight_title(pd.Timestamp("2026-12-21 16:30", tz="America/New_York"), "애프터마켓") == "12/21(월) 미 증시 마감 정리"
+
+
+def _overnight_sample():
+    return {"title": "12/21(월) 미 증시 장 초반 정리", "headline": "기술주 상승 & 반도체 하락",
+            "lines": [{"topic": "미국 증시", "text": "S&P 500 +0.57%로 오름.",
+                       "sources": [{"source": "Reuters"}, {"source": "Bloomberg"}]},
+                      {"topic": "원자재", "text": "WTI +1.35%.", "sources": []}],
+            "watch": "12/23 00:00 소비자신뢰"}
+
+
+def test_overnight_message_format():
+    import summarize as S
+    bot = S.overnight_message(_overnight_sample(), sources=True)
+    ch = S.overnight_message(_overnight_sample(), sources=False)
+    assert bot.startswith("<b>12/21(월) 미 증시 장 초반 정리</b>\n\n<b>기술주 상승 &amp; 반도체 하락</b>")
+    assert "<b>■ 미국 증시</b>\nS&amp;P 500 +0.57%로 오름. (Reuters, Bloomberg)" in bot
+    assert "(Reuters" not in ch and "<b>■ 원자재</b>\nWTI +1.35%." in ch
+    assert "<b>■ 오늘 볼 것</b>" in ch
+    for t in (bot, ch):  # 🌙·작성 시각·AI 꼬리말·대시보드 주소 없음
+        assert "🌙" not in t and "작성" not in t and "AI" not in t and "http" not in t
+
+
+def test_source_rank_prefers_major():
+    import summarize as S
+    names = ["Latest news from Azerbaijan", "WSJ", "GuruFocus", "Reuters"]
+    assert sorted(names, key=S.source_rank)[:2] == ["Reuters", "WSJ"]

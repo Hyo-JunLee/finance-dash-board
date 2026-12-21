@@ -7,6 +7,7 @@
 4) 10년물 판단 (매일 아님: 주간 정기·이벤트 때 alerts.py → data/bond_view_schedule.py, 수동은 --insight) → 규칙 기반 분해를 근거로 받아 맥락까지 보고 쉬운 말로 판단 + 규칙과 일치 여부 기록
 5) 미국 기업 뉴스 (아침 08:30 회차만) 삼성 글로벌 AI/SW + 하나 글로벌 기업분석 데일리 뉴스 → 기업·테마별 5~10개, 미국 티커
 6) 밤사이 정리 (화~토 00:00 개장 직후 · 06:30 마감 후) 시장 숫자·대형주 등락·지표·해외 헤드라인 → 미국 증시·금리·매크로 3~4줄
+   자동 회차는 개인 봇(출처 포함)·내 채널(출처 없음)로도 보냄 (수동: --overnight [--send])
    한화 아침 시황 원문이 올라오기 전(보통 08:05~08:50)·공휴일에 데일리 브리핑 아침 시황 카드를 채움
 
 - API 키 대신 이 맥에 로그인된 Claude Code(`claude -p`)를 써서 별도 결제 없이 구독 사용 한도에서 처리
@@ -672,6 +673,7 @@ OVERNIGHT_SYSTEM = """너는 아침 시황을 쓰는 증권사 리서치 에디�
 
 형식
 - lines는 3~4개. 순서는 미국 증시 → 금리·달러 → 지표·연준(있을 때) → 원자재(크게 움직였을 때). 중요하지 않으면 뺀다.
+  topic마다 한 줄만 쓴다 (예: 유가와 금은 '원자재' 한 줄에 함께).
 - 미국 증시 줄: 지수 등락과 그 이유 + 크게 움직인 종목 2~4개와 각각의 이유. 2~3문장, 160자 안팎.
 - 나머지 줄: 1~2문장, 110자 안팎.
 - 숫자는 '시장 숫자'·'대형주 등락'·'지표'에 있는 값만 그대로 쓴다. 새로 계산하지 않는다.
@@ -804,13 +806,51 @@ def _released_text(since: pd.Timestamp) -> str:
                      for _, x in r.iterrows()) or "- 없음"
 
 
+
+# 출처 표시 순서: 주요 매체 먼저 (같은 내용을 여러 곳이 다뤘을 때 덜 알려진 매체가 앞에 서지 않게)
+MAJOR_SOURCES = ["Reuters", "Bloomberg", "WSJ", "The Wall Street Journal", "CNBC", "FT", "Financial Times",
+                 "MarketWatch", "Barron's", "AP News", "Associated Press", "Nasdaq", "Investing.com", "Yahoo Finance"]
+
+
+def source_rank(source: str) -> int:
+    s = (source or "").lower()
+    for i, name in enumerate(MAJOR_SOURCES):
+        if name.lower() in s:
+            return i
+    return len(MAJOR_SOURCES) + (0 if source else 1)
+
+
+def overnight_message(d: dict, sources: bool) -> str:
+    """텔레그램 글: 굵은 제목 → 굵은 한 줄 요약 → ■ 주제(굵게)별 내용. sources=True(개인 봇)면 줄 끝에 매체 이름."""
+    import html
+    e = lambda x: html.escape(x, quote=False)
+    parts = [f"<b>{e(d['title'])}</b>", "", f"<b>{e(d['headline'])}</b>"]
+    for ln in d["lines"]:
+        srcs = list(dict.fromkeys(x["source"] for x in ln["sources"] if x["source"]))[:3]
+        parts += ["", f"<b>■ {e(ln['topic'])}</b>", e(ln["text"]) + (f" ({e(', '.join(srcs))})" if sources and srcs else "")]
+    if d.get("watch"):
+        parts += ["", "<b>■ 오늘 볼 것</b>", e(d["watch"])]
+    return "\n".join(parts)
+
+
+def send_overnight(d: dict) -> None:
+    """개인 봇(출처 포함) + 내 채널(출처 없음). 텔레그램 설정이 없으면 건너뜀. 대시보드 주소는 넣지 않음."""
+    if not (config.TELEGRAM_BOT_TOKEN and config.TELEGRAM_CHAT_ID):
+        return
+    import alerts
+    alerts.send(overnight_message(d, sources=True))
+    if config.TELEGRAM_CHANNEL_ID:
+        alerts.send_channel(overnight_message(d, sources=False))
+    log.info("[밤사이] 텔레그램 전송 (개인" + (" + 채널)" if config.TELEGRAM_CHANNEL_ID else ")"))
+
+
 def overnight_title(ny_now: pd.Timestamp, session: str) -> str:
     """미국 거래일 기준 제목: '12/21(월) 미 증시 장 초반 정리' / '마감 정리' / '개장 전 정리'."""
     stage = "장 초반 정리" if session == "정규장" else "개장 전 정리" if session in ("프리마켓", "야간") else "마감 정리"
     return f"{ny_now:%m/%d}({'월화수목금토일'[ny_now.weekday()]}) 미 증시 {stage}"
 
 
-def summarize_overnight() -> None:
+def summarize_overnight(send: bool = False) -> None:
     from data.global_markets import NY, market_session
     now = pd.Timestamp.now()
     since = now - pd.Timedelta(hours=OVERNIGHT_WINDOW_HOURS)
@@ -848,11 +888,16 @@ def summarize_overnight() -> None:
     text = "\n\n".join(f"[{k}]\n{v}" for k, v in sections.items())
     data, meta = run_claude(OVERNIGHT_SYSTEM, OVERNIGHT_SCHEMA, text, "아래 자료로 규칙에 따라 밤사이 정리를 JSON으로만 답하라.")
 
-    lines = []
+    lines = {}
     for ln in data.get("lines", []):
         ids = [i for i in dict.fromkeys(ln.get("source_ids", [])) if i in refs]  # 없는 id는 버림
-        lines.append({"topic": ln["topic"], "text": ln["text"].strip(),
-                      "sources": [{**refs[i], "time": refs[i]["time"].strftime("%Y-%m-%d %H:%M")} for i in ids[:4]]})
+        cur = lines.setdefault(ln["topic"], {"topic": ln["topic"], "text": "", "ids": []})
+        cur["text"] = (cur["text"] + " " + ln["text"].strip()).strip()  # 같은 주제가 두 줄로 오면 한 줄로 합침
+        cur["ids"] += [i for i in ids if i not in cur["ids"]]
+    lines = [{"topic": x["topic"], "text": x["text"],
+              "sources": [{**refs[i], "time": refs[i]["time"].strftime("%Y-%m-%d %H:%M")}
+                          for i in sorted(x["ids"], key=lambda i: source_rank(refs[i]["source"]))[:4]]}
+             for x in lines.values()]
     if not lines:
         raise RuntimeError("밤사이 정리 줄이 비어 있음 — 직전 정리를 그대로 둡니다")
     payload = {"generated_at": now.strftime("%Y-%m-%d %H:%M"), "session": session,
@@ -861,6 +906,11 @@ def summarize_overnight() -> None:
                "article_count": len(news) + len(reasons), "post_count": len(posts), "model": MODEL, "meta": meta}
     save(config.OVERNIGHT_FILE, "overnight_summaries.jsonl", payload)
     log.info(f"[밤사이] {payload['title']} · {len(lines)}줄 · {meta.get('duration_ms', 0) / 1000:.0f}초")
+    if send:
+        try:
+            send_overnight(payload)
+        except Exception as e:  # 전송이 실패해도 정리는 저장됐으니 화면엔 나옴
+            log.warning(f"[밤사이] 텔레그램 전송 실패: {e}")
 
 
 def run_overnight_catchup(now: datetime) -> None:
@@ -876,7 +926,7 @@ def run_overnight_catchup(now: datetime) -> None:
     _catchup_attempts(slot, add=1, path=OVERNIGHT_CATCHUP_STATE)
     log.info(f"=== 밤사이 정리 ({slot:%m/%d %H:%M} 회차) ===")
     try:
-        summarize_overnight()
+        summarize_overnight(send=True)
     except Exception as e:
         log.exception(f"summarize_overnight 실패: {e}")
 
@@ -970,7 +1020,7 @@ def main() -> int:
     인터넷 없이 깨어나 정시 실행이 실패해도 연결되면 따라잡는다). 할 일이 없으면 조용히 끝낸다."""
     if "--overnight" in sys.argv:  # 수동: 밤사이 정리만
         wait_for_network()
-        summarize_overnight()
+        summarize_overnight(send="--send" in sys.argv)  # 수동 실행은 --send를 줄 때만 텔레그램으로
         return 0
     if "--catchup" in sys.argv:
         run_overnight_catchup(datetime.now())
