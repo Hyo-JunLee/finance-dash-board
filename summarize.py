@@ -660,15 +660,23 @@ OVERNIGHT_CATCHUP_STATE = config.CACHE_DIR / "overnight_catchup.json"
 OVERNIGHT_MAX_NEWS = 260
 OVERNIGHT_TOPICS = ["미국 증시", "금리·달러", "지표·연준", "원자재", "기타"]
 OVERNIGHT_SYSTEM = """너는 아침 시황을 쓰는 증권사 리서치 에디터다. 한국 투자자가 아침에 훑어볼 '밤사이 미국 시장 정리'를 한국어로 쓴다.
-입력: 지금 시각과 미국 장 상태, 시장 숫자, 대형주 등락 상하위, 밤사이 발표된 지표, 다가오는 일정, 해외 뉴스 헤드라인(id 포함).
+입력: 지금 시각과 미국 장 상태, 시장 숫자, 대형주 등락 상하위, 밤사이 발표된 지표, 다가오는 일정,
+근거 자료(id 포함) — [G] 주제·종목별 기사 검색 결과, [H] 해외 뉴스 헤드라인, [T] 리서치·바이사이드 텔레그램 글.
 
-규칙
+가장 중요한 것: 각 줄은 '무엇이 얼마나 움직였나'와 '왜 움직였나'를 함께 쓴다.
+- 이유는 근거 자료에서 찾는다. 종목 등락은 그 종목 기사([G] 종목), 지수·금리·달러·유가·금은 해당 주제 기사에서 먼저 찾는다.
+  근거로 쓴 자료의 id를 source_ids에 반드시 넣는다. source_ids가 비어 있는데 이유를 쓰면 안 된다.
+- 근거 자료에 이유가 없으면 지어내지 않고 "뚜렷한 재료 보도 없음"이라고 쓴다.
+- 기사 제목이 '보도·전망·관측'이면 그대로 전달한다("~ 보도에", "~ 기대에"). 여러 이유가 섞였으면 둘까지 쓴다.
+- 'Why is X stock sliding today?'처럼 이유가 제목에 없는 기사는 근거로 쓰지 않는다.
+
+형식
 - lines는 3~4개. 순서는 미국 증시 → 금리·달러 → 지표·연준(있을 때) → 원자재(크게 움직였을 때). 중요하지 않으면 뺀다.
-- 각 줄은 1~2문장, 90자 안팎. 숫자는 '시장 숫자'·'대형주 등락'·'지표'에 있는 값만 그대로 쓴다. 새로 계산하지 않는다.
-- 원인은 헤드라인에 근거가 있을 때만 쓰고 그 헤드라인 id를 source_ids에 넣는다. 근거가 없으면 원인을 지어내지 않고 숫자만 쓴다.
-  여러 원인이 섞였으면 '~와 ~가 겹침'처럼 쓰고 하나로 단정하지 않는다.
+- 미국 증시 줄: 지수 등락과 그 이유 + 크게 움직인 종목 2~4개와 각각의 이유. 2~3문장, 160자 안팎.
+- 나머지 줄: 1~2문장, 110자 안팎.
+- 숫자는 '시장 숫자'·'대형주 등락'·'지표'에 있는 값만 그대로 쓴다. 새로 계산하지 않는다.
 - 장이 아직 진행 중이면(장 상태가 정규장) '장중'임을 밝히고 마감처럼 쓰지 않는다. 마감 뒤면 종가 기준으로 쓴다.
-- headline은 밤사이 전체를 한 문장(50자 이내)으로.
+- headline은 밤사이 전체를 한 문장(50자 이내)으로, 가능하면 이유를 담는다.
 - watch는 오늘(한국 시간) 볼 일정 하나를 짧게 (예: "12/22 22:30 미국 GDP 확정치"). 없으면 빈 문자열.
 - 문체: 개조식 명사형 종결("~음.", "~함.", "~임.", "~됨."). 경어체·평서체(~했다) 금지.
 - 연예·스포츠·생활 기사는 무시한다. 투자 권유를 하지 않는다. 없는 id를 만들지 않는다."""
@@ -685,6 +693,65 @@ OVERNIGHT_SCHEMA = {
     },
     "required": ["headline", "lines", "watch"], "additionalProperties": False,
 }
+
+
+
+# 주제·종목별 '왜' 근거: Google 뉴스 검색 RSS (공개 피드, data/news.py의 Reuters·Bloomberg 수집과 같은 방식)
+OVERNIGHT_TOPIC_QUERIES = {"증시": "stock market today", "국채금리": "Treasury yields", "달러": "dollar forex",
+                           "유가": "oil prices", "금": "gold prices"}
+# 한두 글자 티커는 검색이 흐려서 회사 이름으로
+_QUERY_NAME = {"T": "AT&T", "C": "Citigroup", "V": "Visa", "MA": "Mastercard", "MS": "Morgan Stanley",
+               "GS": "Goldman Sachs", "GE": "GE Aerospace", "BA": "Boeing", "DE": "Deere", "HD": "Home Depot",
+               "KO": "Coca-Cola", "PG": "Procter & Gamble", "PM": "Philip Morris", "SO": "Southern Company",
+               "MU": "Micron", "BRK-B": "Berkshire Hathaway"}
+
+
+def _gsearch(query: str, since: pd.Timestamp, n: int = 6) -> list[dict]:
+    import html as _html
+    import re as _re
+    from urllib.parse import quote
+    import requests
+    url = "https://news.google.com/rss/search?q=" + quote(f"{query} when:1d") + "&hl=en-US&gl=US&ceid=US:en"
+    t = requests.get(url, timeout=15, headers={"User-Agent": "Mozilla/5.0"}).text
+    out = []
+    for item in _re.findall(r"<item>(.*?)</item>", t, _re.S):
+        ti = _re.search(r"<title>(.*?)</title>", item, _re.S)
+        pd_ = _re.search(r"<pubDate>(.*?)</pubDate>", item)
+        ln = _re.search(r"<link>(.*?)</link>", item)
+        if not (ti and pd_):
+            continue
+        when = pd.Timestamp(pd_.group(1)).tz_convert("Asia/Seoul").tz_localize(None)
+        if when < since:
+            continue
+        title, _, source = _html.unescape(ti.group(1)).rpartition(" - ")
+        out.append({"title": title or source, "source": source if title else "", "time": when,
+                    "link": ln.group(1).strip() if ln else ""})
+    return sorted(out, key=lambda x: x["time"], reverse=True)[:n]
+
+
+def _reason_items(since: pd.Timestamp, movers: list[tuple[str, str]]) -> list[dict]:
+    """[G] 근거 기사: 주제별 + 크게 움직인 종목별. 각 항목에 무엇에 대한 기사인지(about)를 붙임."""
+    items = []
+    for about, q in list(OVERNIGHT_TOPIC_QUERIES.items()) + [(f"{name}({t})", f"{_QUERY_NAME.get(t, t)} stock")
+                                                              for t, name in movers]:
+        try:
+            for x in _gsearch(q, since):
+                items.append({**x, "about": about})
+        except Exception as e:
+            log.warning(f"[밤사이] 기사 검색 실패 ({q}): {e}")
+    return items
+
+
+def _channel_posts(since: pd.Timestamp) -> list[dict]:
+    """[T] 밤사이 리서치·바이사이드 텔레그램 글 (한국 쪽 해석이 붙은 경우가 많음)."""
+    out = []
+    for ch, name in {**config.TELEGRAM_CHANNELS, **config.BUYSIDE_CHANNELS}.items():
+        try:
+            for p in fetch_since(ch, since, max_pages=2):
+                out.append({"channel": name, "time": pd.Timestamp(p["time"]), "text": p["text"], "link": p.get("link", "")})
+        except Exception:
+            continue
+    return sorted(out, key=lambda x: x["time"])[-40:]
 
 
 def overnight_slot(now: datetime) -> datetime | None:
@@ -713,16 +780,20 @@ def _market_lines() -> str:
     return "\n".join(out) or "- (불러오기 실패)"
 
 
-def _movers_text(n: int = 6) -> str:
+def _movers(n: int = 6) -> tuple[str, list[tuple[str, str]]]:
+    """대형주 등락 상하위 글 + 기사를 찾아볼 종목 [(티커, 이름)] (상하위 3개씩, 1.5% 이상 움직인 것만)."""
     from data.global_markets import quote_table
     q = quote_table()
     if q.empty:
-        return "- (불러오기 실패)"
+        return "- (불러오기 실패)", []
     q = q[~q["섹터"].str.contains("ETF", na=False)]  # 레버리지·인버스 ETF는 빼고 개별 종목만
     q = q.dropna(subset=["등락률"]).sort_values("등락률")
     fmt = lambda r: f"{r['종목']}({r['티커']}, {r['세부 업종'] or r['섹터']}) {r['등락률']:+.2f}%"
-    return ("상승: " + ", ".join(fmt(r) for _, r in q.tail(n)[::-1].iterrows()) + "\n"
-            + "하락: " + ", ".join(fmt(r) for _, r in q.head(n).iterrows()))
+    up, down = q.tail(n)[::-1], q.head(n)
+    text = ("상승: " + ", ".join(fmt(r) for _, r in up.iterrows()) + "\n"
+            + "하락: " + ", ".join(fmt(r) for _, r in down.iterrows()))
+    pick = [(r["티커"], r["종목"]) for _, r in pd.concat([up.head(3), down.head(3)]).iterrows() if abs(r["등락률"]) >= 1.5]
+    return text, pick
 
 
 def _released_text(since: pd.Timestamp) -> str:
@@ -733,43 +804,63 @@ def _released_text(since: pd.Timestamp) -> str:
                      for _, x in r.iterrows()) or "- 없음"
 
 
+def overnight_title(ny_now: pd.Timestamp, session: str) -> str:
+    """미국 거래일 기준 제목: '12/21(월) 미 증시 장 초반 정리' / '마감 정리' / '개장 전 정리'."""
+    stage = "장 초반 정리" if session == "정규장" else "개장 전 정리" if session in ("프리마켓", "야간") else "마감 정리"
+    return f"{ny_now:%m/%d}({'월화수목금토일'[ny_now.weekday()]}) 미 증시 {stage}"
+
+
 def summarize_overnight() -> None:
     from data.global_markets import NY, market_session
     now = pd.Timestamp.now()
     since = now - pd.Timedelta(hours=OVERNIGHT_WINDOW_HOURS)
-    session = market_session(pd.Timestamp.now(tz=NY))
+    ny_now = pd.Timestamp.now(tz=NY)
+    session = market_session(ny_now)
     news = get_news()
     news = news[(news["time"] >= since) & (news["category"] != "국내")].sort_values("time").tail(OVERNIGHT_MAX_NEWS)
-    news = news.reset_index(drop=True)
-    news["id"] = [f"H{i}" for i in range(1, len(news) + 1)]
-    log.info(f"[밤사이] 최근 {OVERNIGHT_WINDOW_HOURS}시간 해외 헤드라인 {len(news)}건 · 미국 {session}")
     if news.empty:
         raise RuntimeError("해외 헤드라인 0건 (네트워크·피드 문제로 보임) — 직전 정리를 그대로 둡니다")
+    movers_text, movers = _movers()
+    reasons = _reason_items(since, movers)
+    posts = _channel_posts(since)
+    # 근거 자료 하나로 모음: id → {title, source, time, link}
+    refs, rows = {}, {"G": [], "H": [], "T": []}
+    for i, x in enumerate(reasons, 1):
+        refs[f"G{i}"] = {"title": x["title"], "source": x["source"], "time": x["time"], "link": x["link"]}
+        rows["G"].append(f"[G{i}] ({x['about']}) {x['title']} — {x['source']}")
+    for i, r in enumerate(news.itertuples(), 1):
+        refs[f"H{i}"] = {"title": r.title, "source": r.source, "time": r.time, "link": r.link}
+        rows["H"].append(f"[H{i}] ({r.source}) {r.title}" + (f" — {r.summary[:100]}" if r.summary else ""))
+    for i, p in enumerate(posts, 1):
+        refs[f"T{i}"] = {"title": p["text"][:80], "source": p["channel"], "time": p["time"], "link": p["link"]}
+        rows["T"].append(f"[T{i}] ({p['channel']}) " + re.sub(r"\s+", " ", p["text"])[:300])
+    log.info(f"[밤사이] 미국 {session} · 근거 기사 {len(reasons)} · 헤드라인 {len(news)} · 채널 글 {len(posts)}")
     sections = {
-        "지금": f"{now:%Y-%m-%d %H:%M} (한국 시간) · 미국 장 상태: {session}",
+        "지금": f"{now:%Y-%m-%d %H:%M} (한국 시간) · 미국 {ny_now:%m/%d %H:%M} · 장 상태: {session}",
         "시장 숫자 (전일 대비)": _market_lines(),
-        "대형주 등락 상하위 (전일 종가 대비)": _movers_text(),
+        "대형주 등락 상하위 (전일 종가 대비)": movers_text,
         "밤사이 발표된 지표": _released_text(since),
         "다가오는 일정 (24시간)": _calendar_text(hours=24),
-        "해외 뉴스 헤드라인": "\n".join(f"[{r.id}] ({r.source}) {r.title}" for r in news.itertuples()),
+        "[G] 주제·종목별 기사 (괄호 = 무엇에 대한 기사)": "\n".join(rows["G"]) or "- 없음",
+        "[H] 해외 뉴스 헤드라인": "\n".join(rows["H"]),
+        "[T] 리서치·바이사이드 텔레그램 글": "\n".join(rows["T"]) or "- 없음",
     }
     text = "\n\n".join(f"[{k}]\n{v}" for k, v in sections.items())
     data, meta = run_claude(OVERNIGHT_SYSTEM, OVERNIGHT_SCHEMA, text, "아래 자료로 규칙에 따라 밤사이 정리를 JSON으로만 답하라.")
 
-    by_id = news.set_index("id")
     lines = []
     for ln in data.get("lines", []):
-        ids = [i for i in dict.fromkeys(ln.get("source_ids", [])) if i in by_id.index]  # 없는 id는 버림
+        ids = [i for i in dict.fromkeys(ln.get("source_ids", [])) if i in refs]  # 없는 id는 버림
         lines.append({"topic": ln["topic"], "text": ln["text"].strip(),
-                      "sources": [{"title": a.title, "source": a.source, "time": a.time.strftime("%Y-%m-%d %H:%M"),
-                                   "link": a.link} for a in by_id.loc[ids].head(3).itertuples()]})
+                      "sources": [{**refs[i], "time": refs[i]["time"].strftime("%Y-%m-%d %H:%M")} for i in ids[:4]]})
     if not lines:
         raise RuntimeError("밤사이 정리 줄이 비어 있음 — 직전 정리를 그대로 둡니다")
     payload = {"generated_at": now.strftime("%Y-%m-%d %H:%M"), "session": session,
+               "title": overnight_title(ny_now, session),
                "headline": data["headline"].strip(), "lines": lines, "watch": data.get("watch", "").strip(),
-               "article_count": len(news), "model": MODEL, "meta": meta}
+               "article_count": len(news) + len(reasons), "post_count": len(posts), "model": MODEL, "meta": meta}
     save(config.OVERNIGHT_FILE, "overnight_summaries.jsonl", payload)
-    log.info(f"[밤사이] {len(lines)}줄 · {meta.get('duration_ms', 0) / 1000:.0f}초")
+    log.info(f"[밤사이] {payload['title']} · {len(lines)}줄 · {meta.get('duration_ms', 0) / 1000:.0f}초")
 
 
 def run_overnight_catchup(now: datetime) -> None:

@@ -155,3 +155,11 @@ def test_load_overnight_age(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "OVERNIGHT_FILE", f)
     assert mb.load_overnight(datetime(2026, 12, 22, 8, 0))["headline"] == "h"
     assert mb.load_overnight(datetime(2026, 12, 22, 19, 0)) is None  # 12시간 넘게 지남
+
+
+def test_overnight_title_uses_us_trading_date():
+    import pandas as pd
+    import summarize as S
+    ny = pd.Timestamp("2026-12-21 10:05", tz="America/New_York")  # 한국 12/22(화) 00:05
+    assert S.overnight_title(ny, "정규장") == "12/21(월) 미 증시 장 초반 정리"
+    assert S.overnight_title(pd.Timestamp("2026-12-21 16:30", tz="America/New_York"), "애프터마켓") == "12/21(월) 미 증시 마감 정리"

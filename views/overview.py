@@ -94,8 +94,8 @@ def _overnight(expanded: bool) -> None:
     d = load_overnight()
     if not d:
         return
-    stage = "장중" if d.get("session") == "정규장" else "개장 전" if d.get("session") in ("프리마켓", "야간") else "마감 후"
-    with st.expander(f"🤖 밤사이 정리 · {d['generated_at'][5:16].replace('-', '/')} ({stage}) · AI 요약", expanded=expanded):
+    title = d.get("title") or "밤사이 정리"
+    with st.expander(f"🌙 {title} · {d['generated_at'][11:16]} 작성 · AI 요약", expanded=expanded):
         st.markdown(f"**{_esc(d['headline'])}**")
         for ln in d["lines"]:
             first = {}
@@ -106,7 +106,8 @@ def _overnight(expanded: bool) -> None:
                         unsafe_allow_html=True)
         if d.get("watch"):
             st.markdown(f"- **오늘 볼 것** · {_esc(d['watch'])}")
-        st.caption(f"해외 헤드라인 {d.get('article_count', 0)}건·시장 숫자로 AI가 정리 (원문 아님) · 00:00 개장 직후 · 06:30 마감 후 갱신")
+        st.caption(f"해외 기사 {d.get('article_count', 0)}건·채널 글 {d.get('post_count', 0)}건·시장 숫자로 AI가 정리 (원문 아님) · "
+                   "00:00 장 초반 · 06:30 마감 후 갱신")
 
 
 def _morning_brief() -> None:
