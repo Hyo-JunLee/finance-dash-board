@@ -129,10 +129,16 @@ def fetch_day(release_day: date) -> list[dict]:
     """미 동부 release_day에 발표된 미국 지표 목록. BLS 지표(CPI·PPI·고용·JOLTS)·BEA 지표(PCE·GDP)·소매판매(Census)·ISM PMI는 Nasdaq이 비워 둔
     실제치를 원 발표처 값으로 채운다 (data/bls.py·data/ism.py — Nasdaq 게시가 30분 넘게 늦는 경우가 있음)."""
     err = None
+    _STALE.discard(release_day)
     try:
         rows = _fetch_day_nasdaq(release_day)
     except Exception as e:
         rows, err = None, e
+    if rows and release_day in _STALE:  # Nasdaq 차단 중 옛 저장본 → 그 뒤 추가된 지표·예상치를 ForexFactory로 보탬
+        try:
+            rows = merge_ff(rows, ff_rows(release_day))
+        except Exception:
+            pass
     if not rows:  # Nasdaq 차단·장애로 저장본도 없음 → ForexFactory 일정을 틀로
         try:
             ff = ff_rows(release_day)
@@ -152,6 +158,32 @@ def fetch_day(release_day: date) -> list[dict]:
         except Exception:
             pass
     return rows
+
+
+_STALE: set[date] = set()  # Nasdaq 요청이 실패해 디스크 저장본을 돌려준 날짜 (fetch_day가 ForexFactory로 보탬)
+_ALIAS = {"ism non-manufacturing pmi": "ism services pmi"}
+
+
+def merge_ff(rows: list[dict], ff: list[dict]) -> list[dict]:
+    """옛 Nasdaq 저장본 + ForexFactory 일정. 2026-12-22: 12/15에 받아 둔 저장본에 ADP 주간 행이 없고 CB 예상치가 비어
+    ADP 주간 속보가 안 나감 → 저장본에 없는 지표(같은 시각·같은 이름 기준)는 FF 행을 더하고, 빈 예상·이전치는 FF 값으로 채운다.
+    같은 이름 두 줄(CPI 전월비·전년비 등)은 이전치가 같은 FF 행에서만 채운다."""
+    def key(x):
+        n = (x.get("eventName") or "").strip().lower()
+        return (x.get("gmt") or "").strip(), _ALIAS.get(n, n)
+    out = [dict(x) for x in rows]
+    for x in out:
+        same = [f for f in ff if key(f) == key(x)]
+        if len(same) > 1:
+            prev = parse_value(x.get("previous"))
+            same = [f for f in same if prev is not None and parse_value(f.get("previous")) == prev]
+        if len(same) == 1:
+            for k in ("consensus", "previous"):
+                if parse_value(x.get(k)) is None and parse_value(same[0].get(k)) is not None:
+                    x[k] = same[0][k]
+    have = {key(x) for x in out}
+    out += [dict(f) for f in ff if key(f) not in have]
+    return sorted(out, key=lambda x: (x.get("gmt") or "").strip())
 
 
 def _fetch_day_nasdaq(release_day: date) -> list[dict]:
@@ -191,6 +223,7 @@ def _fetch_day_nasdaq_raw(release_day: date) -> list[dict]:
         rows = (nasdaq_get(API, {"date": query_day.isoformat()}).get("data") or {}).get("rows") or []
     except Exception:
         if cached is not None:
+            _STALE.add(release_day)
             return cached
         raise
     us = [
@@ -262,6 +295,7 @@ def fetch_day_world(release_day: date) -> list[dict]:
                 for x in (data.get("data") or {}).get("rows") or []]
     except Exception:
         if cached is not None:
+            _STALE.add(release_day)
             return cached
         raise
     if rows:  # 가끔 오는 빈 응답은 저장하지 않음

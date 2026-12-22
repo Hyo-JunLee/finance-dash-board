@@ -75,3 +75,24 @@ def test_fetch_day_falls_back_to_ff(monkeypatch):
     assert rows[0]["eventName"] == "cpi" and rows[0]["actual"] == "0.4%" and rows[0]["frame"] == "FF"
     with pytest.raises(c.NasdaqBackoff):  # FF에도 없는 날짜면 원래 오류
         c.fetch_day(date(2026, 12, 20))
+
+
+def test_merge_ff_into_stale_nasdaq_cache():
+    """2026-12-22: 차단 전 저장본에 ADP 주간 행이 없고 CB 예상치가 비어 있던 사례."""
+    from data.consensus import merge_ff
+    stale = [{"gmt": "10:00", "eventName": "CB Consumer Confidence", "actual": "&nbsp;", "consensus": " ", "previous": "103.3"},
+             {"gmt": "10:00", "eventName": "ISM Non-Manufacturing PMI", "actual": "", "consensus": "", "previous": "52"},
+             {"gmt": "08:30", "eventName": "CPI", "actual": "", "consensus": "", "previous": "0.3%"},
+             {"gmt": "08:30", "eventName": "CPI", "actual": "", "consensus": "", "previous": "2.9%"}]
+    ff = [{"gmt": "08:15", "eventName": "adp employment change weekly", "actual": "", "consensus": "", "previous": "1.3K"},
+          {"gmt": "10:00", "eventName": "cb consumer confidence", "actual": "", "consensus": "101.6", "previous": "103.3"},
+          {"gmt": "10:00", "eventName": "ism services pmi", "actual": "", "consensus": "52.5", "previous": "52"},
+          {"gmt": "08:30", "eventName": "cpi", "actual": "", "consensus": "0.2%", "previous": "0.3%"},
+          {"gmt": "08:30", "eventName": "cpi", "actual": "", "consensus": "2.8%", "previous": "2.9%"}]
+    rows = merge_ff(stale, ff)
+    names = [r["eventName"].lower() for r in rows]
+    assert names.count("adp employment change weekly") == 1 and rows[0]["gmt"] == "08:15"
+    assert names.count("cb consumer confidence") == 1 and names.count("ism services pmi") == 0  # 별칭은 중복 추가 안 함
+    by = {(r["eventName"].lower(), r["previous"]): r["consensus"] for r in rows}
+    assert by[("cb consumer confidence", "103.3")] == "101.6" and by[("ism non-manufacturing pmi", "52")] == "52.5"
+    assert by[("cpi", "0.3%")] == "0.2%" and by[("cpi", "2.9%")] == "2.8%"
