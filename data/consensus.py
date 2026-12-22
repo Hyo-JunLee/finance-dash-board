@@ -149,10 +149,11 @@ def fetch_day(release_day: date) -> list[dict]:
         elif err is not None:
             raise err
     now = datetime.now(ZoneInfo("America/New_York"))
-    from data import adp, bea, bls, cb, census, claims, fed_rate, fjuice, ism, umich  # PCE·GDP는 BEA, 소매판매는 Census, ISM PMI는 ISM 보도자료, 미시간대·컨퍼런스보드는 홈페이지, 기준금리는 연준 성명서
+    from data import adp, backup_feed, bea, bls, cb, census, claims, fed_rate, fjuice, ism, umich  # PCE·GDP는 BEA, 소매판매는 Census, ISM PMI는 ISM 보도자료, 미시간대·컨퍼런스보드는 홈페이지, 기준금리는 연준 성명서
     for fill in (bls.fill_nasdaq_rows, bea.fill_nasdaq_rows, census.fill_nasdaq_rows, ism.fill_nasdaq_rows,
                  adp.fill_nasdaq_rows, adp.fill_weekly_rows, umich.fill_nasdaq_rows, cb.fill_nasdaq_rows, fed_rate.fill_nasdaq_rows,
-                 claims.fill_nasdaq_rows, fjuice.fill_nasdaq_rows):  # S&P PMI는 FinancialJuice 텔레그램 (공식 사이트 WAF)
+                 claims.fill_nasdaq_rows, fjuice.fill_nasdaq_rows,
+                 backup_feed.fill_nasdaq_rows):  # S&P PMI는 marketfeed 텔레그램(공식 사이트 WAF), 맨 끝은 빈 속보 대상 공통 보조 소스
         try:
             rows = fill(release_day, rows, now)
         except Exception:

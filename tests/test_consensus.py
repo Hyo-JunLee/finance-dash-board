@@ -66,8 +66,8 @@ def test_fetch_day_falls_back_to_ff(monkeypatch):
     monkeypatch.setattr(c, "_fetch_day_nasdaq", blocked)
     orig = c.ff_rows
     monkeypatch.setattr(c, "ff_rows", lambda d: orig(d, FF_WEEK[:1]))
-    from data import adp, bea, bls, cb, census, claims, fed_rate, fjuice, ism, umich
-    for mod in (bea, census, ism, adp, umich, cb, fed_rate, claims, fjuice):  # 네트워크 없이
+    from data import adp, backup_feed, bea, bls, cb, census, claims, fed_rate, fjuice, ism, umich
+    for mod in (bea, census, ism, adp, umich, cb, fed_rate, claims, fjuice, backup_feed):  # 네트워크 없이
         monkeypatch.setattr(mod, "fill_nasdaq_rows", lambda day, rows, now: rows)
     monkeypatch.setattr(adp, "fill_weekly_rows", lambda day, rows, now: rows)
     monkeypatch.setattr(bls, "fill_nasdaq_rows", lambda day, rows, now: [{**r, "actual": "0.4%"} for r in rows])
