@@ -167,14 +167,18 @@ _ALIAS = {"ism non-manufacturing pmi": "ism services pmi"}
 def merge_ff(rows: list[dict], ff: list[dict]) -> list[dict]:
     """옛 Nasdaq 저장본 + ForexFactory 일정. 2026-12-22: 12/15에 받아 둔 저장본에 ADP 주간 행이 없고 CB 예상치가 비어
     ADP 주간 속보가 안 나감 → 저장본에 없는 지표(같은 시각·같은 이름 기준)는 FF 행을 더하고, 빈 예상·이전치는 FF 값으로 채운다.
-    같은 이름 두 줄(CPI 전월비·전년비 등)은 이전치가 같은 FF 행에서만 채운다."""
+    같은 이름이 어느 쪽이든 두 줄 이상이면(근원 PCE 전월비·전년비 등 — FF엔 전월비만 있기도 함) 이전치가 같은 FF 행에서만 채운다.
+    더하는 행은 속보·해석 대상 지표만 (이름만 다른 'Personal Income' ↔ 'Personal Income m/m' 같은 중복 방지)."""
+    from data.release_flash import EXTRA
+    from data.release_insight import TRIGGERS
+
     def key(x):
         n = (x.get("eventName") or "").strip().lower()
         return (x.get("gmt") or "").strip(), _ALIAS.get(n, n)
     out = [dict(x) for x in rows]
     for x in out:
         same = [f for f in ff if key(f) == key(x)]
-        if len(same) > 1:
+        if len(same) > 1 or sum(key(y) == key(x) for y in out) > 1:
             prev = parse_value(x.get("previous"))
             same = [f for f in same if prev is not None and parse_value(f.get("previous")) == prev]
         if len(same) == 1:
@@ -182,7 +186,7 @@ def merge_ff(rows: list[dict], ff: list[dict]) -> list[dict]:
                 if parse_value(x.get(k)) is None and parse_value(same[0].get(k)) is not None:
                     x[k] = same[0][k]
     have = {key(x) for x in out}
-    out += [dict(f) for f in ff if key(f) not in have]
+    out += [dict(f) for f in ff if key(f) not in have and key(f)[1] in TRIGGERS | EXTRA]
     return sorted(out, key=lambda x: (x.get("gmt") or "").strip())
 
 

@@ -96,3 +96,18 @@ def test_merge_ff_into_stale_nasdaq_cache():
     by = {(r["eventName"].lower(), r["previous"]): r["consensus"] for r in rows}
     assert by[("cb consumer confidence", "103.3")] == "101.6" and by[("ism non-manufacturing pmi", "52")] == "52.5"
     assert by[("cpi", "0.3%")] == "0.2%" and by[("cpi", "2.9%")] == "2.8%"
+
+
+def test_merge_ff_dual_rows_need_matching_previous():
+    """12/23 근원 PCE: 저장본엔 전월비·전년비 두 줄, FF엔 전월비 한 줄 → 전년비 줄에 전월비 예상치를 넣지 않음.
+    속보 대상이 아닌 FF 전용 행(이름만 다른 중복)은 더하지 않음."""
+    from data.consensus import merge_ff
+    stale = [{"gmt": "08:30", "eventName": "Core PCE Price Index", "actual": "", "consensus": " ", "previous": "0.3%"},
+             {"gmt": "08:30", "eventName": "Core PCE Price Index", "actual": "", "consensus": " ", "previous": "3.3%"},
+             {"gmt": "08:30", "eventName": "Personal Income", "actual": "", "consensus": " ", "previous": "0.7%"}]
+    ff = [{"gmt": "08:30", "eventName": "core pce price index", "actual": "", "consensus": "0.2%", "previous": "0.3%"},
+          {"gmt": "08:30", "eventName": "Personal Income m/m", "actual": "", "consensus": "0.3%", "previous": "0.7%"}]
+    rows = merge_ff(stale, ff)
+    by = {r["previous"]: r["consensus"] for r in rows if r["eventName"] == "Core PCE Price Index"}
+    assert by == {"0.3%": "0.2%", "3.3%": " "}
+    assert len(rows) == 3 and not any(r["eventName"] == "Personal Income m/m" for r in rows)
