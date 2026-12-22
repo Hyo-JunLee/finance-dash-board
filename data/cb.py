@@ -56,8 +56,17 @@ def _load() -> dict:
         return {}
 
 
-def fill_nasdaq_rows(release_day: date, rows: list[dict], now: datetime, fetch=None) -> list[dict]:
-    """컨퍼런스보드 소비자신뢰 행이 비어 있으면 공식 페이지 값으로 채운다 ("source": "Conference Board")."""
+def _marketfeed(t: datetime, row: dict) -> str | None:
+    """보조 소스: marketfeed 텔레그램 'US CB CONSUMER CONFIDENCE ACTUAL 92.2 (FORECAST 101.8, PREVIOUS 103.3)'.
+    12/22 발표 때 공식 페이지가 503(과부하)이라 속보가 늦어짐 → 공식 값을 못 받으면 이 글로 채움."""
+    from data import fjuice_macro
+    fjuice_macro.collect(max_pages=5)
+    got = fjuice_macro.match("USD", "CB Consumer Confidence", t, row.get("consensus"), row.get("previous"))
+    return got["actual"] if got else None
+
+
+def fill_nasdaq_rows(release_day: date, rows: list[dict], now: datetime, fetch=None, marketfeed=None) -> list[dict]:
+    """컨퍼런스보드 소비자신뢰 행이 비어 있으면 공식 페이지 값으로, 못 받으면 marketfeed 글로 채운다 ("source": "Conference Board")."""
     from data.consensus import parse_value
     todo = []
     for x in rows:
@@ -75,16 +84,28 @@ def fill_nasdaq_rows(release_day: date, rows: list[dict], now: datetime, fetch=N
     gap = 60 if now <= t + WINDOW else 30 * 60
     if key not in vals and t <= now <= t + LATE and time.time() - store.get("last_query", 0) >= gap:
         store["last_query"] = time.time()
+        got = {}
         try:
-            page = fetch() if fetch else requests.get(PAGE, headers=_H, timeout=20).text
-            got = parse(page)
-            if got and (got["year"], got["month"]) == (release_day.year, release_day.month):
-                vals[key] = got[NAME]
-                store.setdefault("got_after_sec", {})[key] = round((now - t).total_seconds())
+            if fetch:
+                page = fetch()
             else:
-                store.setdefault("not_yet", {})[key] = round((now - t).total_seconds())
+                r = requests.get(PAGE, headers=_H, timeout=20)
+                r.raise_for_status()  # 12/22 발표 때 503 '일시적으로 사용할 수 없음' (과부하) → 오류로 기록
+                page = r.text
+            got = parse(page)
         except Exception as e:
             store["last_error"] = str(e)[:200]
+        if got and (got["year"], got["month"]) == (release_day.year, release_day.month):
+            vals[key] = got[NAME]
+            store.setdefault("got_after_sec", {})[key] = round((now - t).total_seconds())
+        else:
+            mf = (marketfeed or _marketfeed)(t, todo[0][0])
+            if mf:
+                vals[key] = mf
+                store.setdefault("got_after_sec", {})[key] = round((now - t).total_seconds())
+                store.setdefault("via", {})[key] = "marketfeed"
+            else:
+                store.setdefault("not_yet", {})[key] = round((now - t).total_seconds())
         STORE.write_text(json.dumps(store, ensure_ascii=False))
     for x, _ in todo:
         if key in vals:
