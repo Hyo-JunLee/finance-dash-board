@@ -148,6 +148,15 @@ def fetch_day(release_day: date) -> list[dict]:
             rows = ff
         elif err is not None:
             raise err
+    try:  # 빈 예상치는 Econoday 컨센서스로 (FF가 PCE 전월비·전년비 등을 안 줄 때)
+        from data import econoday
+        econoday.fill_consensus(release_day, rows)
+    except Exception:
+        pass
+    try:
+        rows = _gdp_previous(release_day, rows)
+    except Exception:
+        pass
     now = datetime.now(ZoneInfo("America/New_York"))
     from data import adp, backup_feed, bea, bls, cb, census, claims, fed_rate, fjuice, ism, umich  # PCE·GDP는 BEA, 소매판매는 Census, ISM PMI는 ISM 보도자료, 미시간대·컨퍼런스보드는 홈페이지, 기준금리는 연준 성명서
     for fill in (bls.fill_nasdaq_rows, bea.fill_nasdaq_rows, census.fill_nasdaq_rows, ism.fill_nasdaq_rows,
@@ -158,6 +167,20 @@ def fetch_day(release_day: date) -> list[dict]:
             rows = fill(release_day, rows, now)
         except Exception:
             pass
+    return rows
+
+
+def _gdp_previous(release_day: date, rows: list[dict], ff: list[dict] | None = None) -> list[dict]:
+    """GDP 이전치를 FF 값(같은 분기의 직전 추정치)으로. Nasdaq은 잠정치·확정치에도 전 분기 값을 줌
+    (2026-12-23 3분기 확정치 속보가 '이전 2.2%'(2분기)로 나감 — 직전 추정치는 4.3%)."""
+    gdp = [x for x in rows if (x.get("eventName") or "").strip().lower() == "gdp" and x.get("frame") != "FF"]
+    if not gdp:
+        return rows
+    ff = [f for f in (ff_rows(release_day) if ff is None else ff) if f["eventName"] == "gdp" and parse_value(f.get("previous")) is not None]
+    for x in gdp:
+        same = [f for f in ff if f["gmt"] == (x.get("gmt") or "").strip()]
+        if len(same) == 1:
+            x["previous"] = same[0]["previous"]
     return rows
 
 

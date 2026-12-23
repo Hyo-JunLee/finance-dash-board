@@ -70,6 +70,8 @@ def test_fetch_day_falls_back_to_ff(monkeypatch):
     for mod in (bea, census, ism, adp, umich, cb, fed_rate, claims, fjuice, backup_feed):  # 네트워크 없이
         monkeypatch.setattr(mod, "fill_nasdaq_rows", lambda day, rows, now: rows)
     monkeypatch.setattr(adp, "fill_weekly_rows", lambda day, rows, now: rows)
+    from data import econoday
+    monkeypatch.setattr(econoday, "refresh", lambda: {})
     monkeypatch.setattr(bls, "fill_nasdaq_rows", lambda day, rows, now: [{**r, "actual": "0.4%"} for r in rows])
     rows = c.fetch_day(date(2026, 12, 10))
     assert rows[0]["eventName"] == "cpi" and rows[0]["actual"] == "0.4%" and rows[0]["frame"] == "FF"
