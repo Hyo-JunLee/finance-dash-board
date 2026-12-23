@@ -2,6 +2,7 @@
 
 - 하루치씩만 조회되고 다음 영업일에 공개된다 (T+1). 장중 시세는 제공하지 않음
 - 확정된 날짜(데이터가 있었던 날·지난 휴장일)는 디스크에 영구 저장해 다시 받지 않는다
+  (빈 응답은 네이버 코스피 일봉에도 없는 날만 휴장으로 저장)
 - 서비스별 이용신청 승인 필요 (https://openapi.krx.co.kr)
 """
 import json
@@ -36,14 +37,36 @@ def _call(service: str, day: date) -> list[dict]:
 
 
 def fetch_day(service: str, day: date) -> list[dict]:
-    """하루치 응답. 데이터가 있거나, 3일 이상 지난 빈 날(휴장일)은 영구 저장."""
+    """하루치 응답. 데이터가 있거나, 3일 이상 지난 빈 날 중 네이버에도 거래 기록이 없는 날(휴장일)은 영구 저장."""
     path = DISK_DIR / f"{service.replace('/', '_')}_{day:%Y%m%d}.json"
     if path.exists():
         return json.loads(path.read_text())
     rows = _call(service, day)
-    if rows or day < date.today() - timedelta(days=3):
+    if rows or (day < date.today() - timedelta(days=3) and not is_trading_day(day)):
         path.write_text(json.dumps(rows, ensure_ascii=False))
     return rows
+
+
+_TRADED = {"at": 0.0, "since": date.max, "days": frozenset()}
+_traded_lock = threading.Lock()
+
+
+def is_trading_day(day: date) -> bool:
+    """네이버 코스피 일봉에 그날이 있으면 거래일. KRX가 거래일에 일시적으로 빈 응답을 주면 (2026-10-08 → 10/12 조회)
+    휴장으로 영구 저장되던 문제를 막는다. 네이버 조회에 실패하면 True (저장하지 않고 다음에 다시 받음)."""
+    import time
+    from data.market import _naver_daily
+    with _traded_lock:
+        if time.time() - _TRADED["at"] > 3600 or day < _TRADED["since"]:
+            try:
+                s = _naver_daily("KOSPI", (date.today() - day).days + 10)
+            except Exception:
+                return True
+            _TRADED.update(at=time.time(), since=s.index.min().date() if len(s) else date.max,
+                           days=frozenset(d.date() for d in s.index))
+        if day < _TRADED["since"]:  # 네이버 일봉 범위 밖 → 판단 불가, 저장하지 않음
+            return True
+        return day in _TRADED["days"]
 
 
 def _kts_row(rows: list[dict]) -> dict[str, float]:
