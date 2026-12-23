@@ -136,7 +136,65 @@ def _closes(tickers: tuple[str, ...], period: str) -> pd.DataFrame:
             df = fill_missing_last(df, get_intraday_last(tuple(df.columns[df.iloc[-1].isna()])))
         except Exception:
             pass
+    try:
+        df = fill_gap_day(df)
+    except Exception:
+        pass
     return df
+
+
+def _is_us(t: str) -> bool:
+    """뉴욕 정규장 종목·ETF·주요 지수 (한국·아시아 종목, 선물·환율, VIX류 지수 제외)."""
+    return "." not in t and "=" not in t and (not t.startswith("^") or t in CLOSE_TIMES)
+
+
+def _chart_prev(t: str) -> tuple | None:
+    """Yahoo 차트 메타의 공식 전일 종가(chartPreviousClose)와 그 기준 세션 날짜(뉴욕).
+    yfinance fast_info.previous_close는 시간외 포함 1시간봉 마지막 값이라 종가가 아닐 수 있어 쓰지 않는다."""
+    tk = yf.Ticker(t)
+    h = tk.history(period="1d", interval="1m", auto_adjust=False)
+    prev = (tk.history_metadata or {}).get("chartPreviousClose")
+    if h.empty or prev is None:
+        return None
+    return h.index[-1].tz_convert(NY).date(), float(prev)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def previous_closes(tickers: tuple[str, ...]) -> dict[str, tuple]:
+    """{티커: (세션 날짜, 공식 전일 종가)}. 종목별 요청이라 일봉에 빠진 거래일이 있을 때만 부른다."""
+    with ThreadPoolExecutor(6) as ex:
+        got = dict(zip(tickers, ex.map(lambda t: _safe(_chart_prev, t), tickers)))
+    return {t: v for t, v in got.items() if v}
+
+
+def _safe(fn, *a):
+    try:
+        return fn(*a)
+    except Exception:
+        return None
+
+
+def fill_gap_day(df: pd.DataFrame, fetch=None) -> pd.DataFrame:
+    """Yahoo 일봉이 직전 거래일 행을 통째로 빼먹는 경우가 있다 (2026-12-23 장중: 12/22 행 없음 → 전일 등락이
+    이틀치로 계산됨). 마지막 행 직전 평일이 비어 있으면 공식 전일 종가로 그 행을 채운다.
+    직전 행 값이 이미 전일 종가와 같으면(0.01% 이내 = 그 평일이 휴장) 손대지 않는다. fetch: 테스트용 previous_closes 대체."""
+    if df.empty:
+        return df
+    last = df.index[-1]
+    cand = last - pd.offsets.BDay(1)
+    need = tuple(t for t in df.columns if _is_us(t) and pd.notna(df.at[last, t])
+                 and (cand not in df.index or pd.isna(df.at[cand, t])))
+    if not need:
+        return df
+    prev = (fetch or previous_closes)(need)
+    df = df.copy()
+    for t, (day, p) in prev.items():
+        before = df[t].dropna()
+        before = before[before.index < last]
+        if day != last.date() or before.empty or abs(before.iloc[-1] / p - 1) < 1e-4:
+            continue
+        df.loc[cand, t] = p
+    return df.sort_index()
 
 
 def fill_missing_last(df: pd.DataFrame, live: dict[str, tuple[float, pd.Timestamp]]) -> pd.DataFrame:
