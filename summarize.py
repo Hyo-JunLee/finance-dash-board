@@ -757,9 +757,13 @@ def _channel_posts(since: pd.Timestamp) -> list[dict]:
 
 
 def overnight_slot(now: datetime) -> datetime | None:
-    """지금 돌릴 밤사이 정리 회차 (화~토 00:00·06:30 = 미국 월~금 장). 회차에서 3시간이 지났으면 None."""
+    """지금 돌릴 밤사이 정리 회차 (화~토 00:00·06:30 = 미국 월~금 장). 회차에서 3시간이 지났거나
+    그 미국 거래일(한국 날짜 하루 전)이 뉴욕증시 휴장일이면 None (2026-12-25 성탄절에 휴장인데 정리가 나갔음)."""
+    from data.global_markets import nyse_holiday
     slot = due_slot(now, OVERNIGHT_SLOTS)
     if slot.weekday() not in (1, 2, 3, 4, 5) or now - slot > timedelta(hours=OVERNIGHT_CATCHUP_HOURS):
+        return None
+    if nyse_holiday(slot.date() - timedelta(days=1)):
         return None
     return slot
 

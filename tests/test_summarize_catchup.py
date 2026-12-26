@@ -141,7 +141,10 @@ def test_overnight_slot_weekdays_and_window():
     assert S.overnight_slot(datetime(2026, 12, 22, 6, 40)) == datetime(2026, 12, 22, 6, 30)  # 화 06:40
     assert S.overnight_slot(datetime(2026, 12, 22, 9, 40)) is None                           # 3시간 지남
     assert S.overnight_slot(datetime(2026, 12, 21, 0, 5)) is None                            # 월 = 미국 일요일 밤
-    assert S.overnight_slot(datetime(2026, 12, 26, 6, 35)) == datetime(2026, 12, 26, 6, 30)  # 토 = 미국 금요일 장
+    assert S.overnight_slot(datetime(2026, 12, 19, 6, 35)) == datetime(2026, 12, 19, 6, 30)  # 토 = 미국 금요일 장
+    assert S.overnight_slot(datetime(2026, 12, 26, 0, 5)) is None                            # 미국 12/25 성탄절 휴장
+    assert S.overnight_slot(datetime(2026, 12, 26, 6, 35)) is None
+    assert S.overnight_slot(datetime(2026, 12, 25, 6, 35)) == datetime(2026, 12, 25, 6, 30)  # 12/24 조기 폐장일은 보냄
     assert S.overnight_slot(datetime(2026, 12, 27, 0, 10)) is None                           # 일
 
 

@@ -50,3 +50,13 @@ def test_no_gap_no_fetch():
         raise AssertionError("빠진 날이 없으면 조회하지 않아야 함")
 
     assert fill_gap_day(df, fetch).equals(df)
+
+
+def test_nyse_holidays():
+    from data.global_markets import nyse_holiday
+    closed = ["2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25", "2026-06-19", "2026-07-03",
+              "2026-09-07", "2026-11-26", "2026-12-25", "2027-01-01", "2027-03-26", "2027-06-18", "2027-07-05",
+              "2027-12-24", "2028-01-17"]
+    opened = ["2026-12-24", "2026-11-27", "2026-10-12", "2026-11-11", "2026-12-28", "2027-12-31", "2026-07-02"]
+    assert all(nyse_holiday(d) for d in closed)
+    assert not any(nyse_holiday(d) for d in opened)

@@ -328,6 +328,19 @@ def _extended_bars(tickers: tuple[str, ...]) -> pd.DataFrame:
     return df
 
 
+def nyse_holiday(d) -> bool:
+    """뉴욕증시 정규 휴장일 (주말 제외): 신정·MLK·대통령의 날·성금요일·메모리얼·준틴스·독립기념일·노동절·추수감사절·성탄절.
+    토요일 휴일은 금요일, 일요일 휴일은 월요일에 쉼 (단 신정이 토요일이면 전년 12/31은 개장). 임시 휴장(국장 등)은 미반영."""
+    from pandas.tseries.holiday import (GoodFriday, Holiday, USLaborDay, USMartinLutherKingJr, USMemorialDay,
+                                        USPresidentsDay, USThanksgivingDay, nearest_workday, sunday_to_monday)
+    ts = pd.Timestamp(d).normalize()
+    rules = [Holiday("신정", month=1, day=1, observance=sunday_to_monday), USMartinLutherKingJr, USPresidentsDay,
+             GoodFriday, USMemorialDay, Holiday("준틴스", month=6, day=19, start_date="2022-01-01", observance=nearest_workday),
+             Holiday("독립기념일", month=7, day=4, observance=nearest_workday), USLaborDay, USThanksgivingDay,
+             Holiday("성탄절", month=12, day=25, observance=nearest_workday)]
+    return any(ts in r.dates(ts, ts) for r in rules)
+
+
 def market_session(now: pd.Timestamp) -> str:
     """뉴욕 시계 기준 현재 세션: 야간 / 프리마켓 / 정규장 / 애프터마켓 / 휴장 (거래소 공휴일은 반영하지 않음).
     야간 = 일~목 21:00 ~ 다음 날(월~금) 04:00."""
