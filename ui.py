@@ -1204,7 +1204,7 @@ def render_us_brief() -> None:
     """미국 증시 맨 위: 평일 한화 ★ 주식 아침 시황(전날 미국장), 토·일 @ehdwl '한국 증시 관련 수치'(금요일 미국장)."""
     import config
     from datetime import datetime
-    from data.morning_brief import load_brief, load_latest_morning, plan, saved_note
+    from data.morning_brief import last_us_session, load_brief, load_latest_morning, plan, saved_note
     now = datetime.now()
     kind, day = plan(now)
     with st.container(border=True):
@@ -1226,7 +1226,8 @@ def render_us_brief() -> None:
             st.markdown("**🌙 주말 미국장 정리**")
             st.caption("@ehdwl 토요일 글 대기 중 (보통 토요일 06:30경 게시) · 아래 지수 카드 참고")
             return
-        st.markdown(f"**🌙 주말 미국장 정리** · {day:%m/%d}(토) · 금요일 미국장 · @ehdwl (원문)")
+        us = last_us_session(now.date())
+        st.markdown(f"**🌙 주말 미국장 정리** · {day:%m/%d}(토) · {us:%m/%d}({_WEEK[us.weekday()]}) 미국장 · @ehdwl (원문)")
         st.markdown(f"**{_brief_esc(eq['title'])}**")
         if not config.PUBLIC_MODE:
             st.markdown(f"<small>{_brief_esc(eq['numbers'])}</small>", unsafe_allow_html=True)

@@ -47,8 +47,11 @@ def check_cnbc():
     q = get_cnbc_quotes()
     ts = max(t for _, t in q.values())
     hours = (pd.Timestamp.now() - pd.Timestamp(ts)).total_seconds() / 3600
-    weekend = datetime.now().weekday() >= 5
-    status = OK if hours <= (60 if weekend else 6) else WARN if hours <= 72 else FAIL
+    from data.global_markets import nyse_holiday
+    ny = pd.Timestamp.now(tz="America/New_York").normalize()
+    # 주말·미국 휴장일(과 그 다음 날 개장 전)엔 체결이 없어 오래된 게 정상 (11/26 추수감사절·12/25 성탄절 오탐)
+    quiet = datetime.now().weekday() >= 5 or nyse_holiday(ny) or nyse_holiday(ny - pd.Timedelta(days=1))
+    status = OK if hours <= (60 if quiet else 6) else WARN if hours <= 72 else FAIL
     return _result("CNBC 실시간 금리", "데일리 브리핑·매크로", status, f"{ts:%m/%d %H:%M}",
                    f"{len(q)}개 심볼, 최근 체결 {hours:.0f}시간 전")
 
@@ -231,6 +234,12 @@ def _uid() -> int:
     return os.getuid()
 
 
+def kr_holiday(d) -> bool:
+    """평일인데 국내 휴장일인가 (네이버 코스피 일봉에 그날이 없음). 오늘은 개장(09:00) 뒤에만 판단 가능."""
+    from data.krx import is_trading_day
+    return pd.Timestamp(d).weekday() < 5 and not is_trading_day(pd.Timestamp(d).date())
+
+
 def check_morning_brief(now: datetime | None = None):
     """데일리 브리핑 맨 위 원문 카드: 평일 한화 아침 시황 3개, 토·일 @ehdwl FICC (국채금리·달러 문단까지 읽히는지).
     게시 전 시각(평일 09:30, 토요일 08:00 이전)에는 정상으로 본다."""
@@ -249,11 +258,16 @@ def check_morning_brief(now: datetime | None = None):
         if not missing:
             return _result(name, used, OK, f"{max(c['time'] for c in cards.values()):%m/%d %H:%M}", "한화 채권·주식·환율 3개 정상")
         pending = now < now.replace(hour=9, minute=30, second=0, microsecond=0)
+        if not pending and not cards and kr_holiday(now.date()):  # 12/25처럼 국내 휴장일엔 한화 글이 없음
+            return _result(name, used, OK, "-", "국내 휴장일 — 한화 아침 시황 없음")
         return _result(name, used, OK if pending else WARN, "-",
                        f"한화 {'·'.join(missing)} 아침 시황 " + ("게시 전 (보통 08:05~08:50)" if pending else "없음 — 공휴일이거나 제목 형식 변경"))
     f = brief.get("ficc")
     if f is None:
+        from data.global_markets import nyse_holiday
         pending = now.weekday() == 5 and now.hour < 8
+        if not pending and nyse_holiday(day - timedelta(days=1)):  # 금요일 미국장이 없으면 휴재 (12/26)
+            return _result(name, used, OK, "-", f"{day:%m/%d} @ehdwl FICC 없음 — 금요일 미국 휴장")
         return _result(name, used, OK if pending else WARN, "-",
                        f"{day:%m/%d} @ehdwl FICC " + ("게시 전 (보통 06:30경)" if pending else "없음 — 휴재이거나 '*FICC:' 형식 변경"))
     if len(f["first"]) < 2:

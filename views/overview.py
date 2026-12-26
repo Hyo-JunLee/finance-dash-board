@@ -110,8 +110,16 @@ def _overnight(expanded: bool) -> None:
                    "00:00 장 초반 · 06:30 마감 후 갱신")
 
 
+def _kr_holiday(d) -> bool:
+    try:
+        from data.health import kr_holiday
+        return kr_holiday(d)
+    except Exception:
+        return False
+
+
 def _morning_brief() -> None:
-    from data.morning_brief import HANWHA_KINDS, load_brief, numbers_line, plan, saved_note
+    from data.morning_brief import HANWHA_KINDS, last_us_session, load_brief, numbers_line, plan, saved_note
     kind, day = plan(datetime.now())
     brief = load_brief(kind, day)
     with st.container(border=True):
@@ -120,7 +128,10 @@ def _morning_brief() -> None:
             st.markdown(f"**☀️ 아침 시황** · {day:%m/%d} · 한화투자증권 리서치 (원문)" + saved_note(brief))
             if not cards:
                 st.markdown(_esc(numbers_line()))
-                st.caption("한화 아침 시황 원문 대기 중 (보통 08:05\\~08:50 게시, 공휴일엔 없음) · 위 숫자는 대시보드 데이터"
+                now = datetime.now()
+                closed = now.hour >= 10 and _kr_holiday(now.date())  # 개장 뒤라야 네이버 일봉으로 판단 가능
+                st.caption(("오늘은 국내 휴장일이라 한화 아침 시황이 없음" if closed else
+                            "한화 아침 시황 원문 대기 중 (보통 08:05\\~08:50 게시, 공휴일엔 없음)") + " · 위 숫자는 대시보드 데이터"
                            + (f" · :orange[채널 읽기 실패: {brief['error'][:80]}]" if brief.get("error") else ""))
                 _overnight(expanded=True)
                 return
@@ -128,7 +139,8 @@ def _morning_brief() -> None:
             _overnight(expanded=False)
         else:
             f = brief.get("ficc")
-            st.markdown(f"**☀️ 주말 시황** · 금요일 미국장 마감  \n{_esc(numbers_line())}")
+            us = last_us_session(datetime.now().date())
+            st.markdown(f"**☀️ 주말 시황** · {us:%m/%d}({'월화수목금토일'[us.weekday()]}) 미국장 마감  \n{_esc(numbers_line())}")
             if not f:
                 st.caption("@ehdwl FICC 원문 대기 중 (보통 토요일 06:30경 게시) · 위 숫자는 대시보드 데이터"
                            + (f" · :orange[채널 읽기 실패: {brief['error'][:80]}]" if brief.get("error") else ""))

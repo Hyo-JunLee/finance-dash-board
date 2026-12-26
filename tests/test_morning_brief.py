@@ -129,3 +129,42 @@ def test_posts_since_saves_and_falls_back(tmp_path):
     assert "No route" in saved and "저장본" in mb.saved_note({"saved": saved})
     with pytest.raises(ConnectionError):
         mb.posts_since("h", now + pd.Timedelta(hours=1), fetch=down, path=path)
+
+
+@pytest.mark.parametrize("now, brief, trading, status", [
+    (datetime(2026, 12, 25, 10), {"cards": {}}, False, "ok"),      # 성탄절 국내 휴장 → 한화 글 없음이 정상
+    (datetime(2026, 12, 23, 10), {"cards": {}}, True, "warn"),     # 거래일인데 없음
+    (datetime(2026, 12, 26, 10), {"ficc": None}, True, "ok"),      # 금요일(12/25) 미국 휴장 → FICC 휴재
+])
+def test_health_morning_brief_holidays(monkeypatch, now, brief, trading, status):
+    import data.krx as krx
+    import data.morning_brief as mb
+    from data.health import check_morning_brief
+    monkeypatch.setattr(mb, "load_brief", lambda kind, day: brief)
+    monkeypatch.setattr(krx, "is_trading_day", lambda d: trading)
+    assert check_morning_brief(now)["상태"] == status
+
+
+def test_last_us_session_skips_holidays():
+    from datetime import date
+    assert mb_last(date(2026, 12, 26)) == date(2026, 12, 24)   # 토: 금요일 성탄절 건너뜀
+    assert mb_last(date(2026, 12, 28)) == date(2026, 12, 24)   # 월
+    assert mb_last(date(2026, 12, 24)) == date(2026, 12, 23)
+
+
+def mb_last(d):
+    from data.morning_brief import last_us_session
+    return last_us_session(d)
+
+
+def test_overnight_hidden_when_us_holiday(monkeypatch, tmp_path):
+    import json
+
+    import config
+    from data.morning_brief import load_overnight
+    f = tmp_path / "o.json"
+    monkeypatch.setattr(config, "OVERNIGHT_FILE", f)
+    f.write_text(json.dumps({"generated_at": "2026-12-26 06:32", "title": "12/25(금) 미 증시 마감 정리"}))
+    assert load_overnight(datetime(2026, 12, 26, 10)) is None
+    f.write_text(json.dumps({"generated_at": "2026-12-25 06:50", "title": "12/24(목) 미 증시 마감 정리"}))
+    assert load_overnight(datetime(2026, 12, 25, 10))["title"].startswith("12/24")

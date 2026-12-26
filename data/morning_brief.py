@@ -223,4 +223,18 @@ def load_overnight(now: datetime | None = None, max_age_hours: int = 12) -> dict
         made = datetime.fromisoformat(d["generated_at"])
     except Exception:
         return None
-    return d if (now or datetime.now()) - made <= timedelta(hours=max_age_hours) else None
+    if (now or datetime.now()) - made > timedelta(hours=max_age_hours):
+        return None
+    from data.global_markets import nyse_holiday
+    if made.hour < 12 and nyse_holiday(made.date() - timedelta(days=1)):  # 00:00·06:30 회차 = 전날 미국장 → 휴장이면 숨김
+        return None
+    return d
+
+
+def last_us_session(today: date) -> date:
+    """한국 날짜 today 아침에 볼 직전 미국 거래일 (주말·뉴욕증시 휴장일 건너뜀)."""
+    from data.global_markets import nyse_holiday
+    d = today - timedelta(days=1)
+    while d.weekday() >= 5 or nyse_holiday(d):
+        d -= timedelta(days=1)
+    return d
