@@ -1,8 +1,8 @@
 """주말·휴장 때 보는 24시간 시세: 하이퍼리퀴드 XYZ 시장(주식·지수·원자재 무기한 선물, 공개 조회 API).
 
 - 하이퍼리퀴드의 주식·지수 시장 중 실제로 거래되는 곳은 XYZ 뿐 (다른 거래소는 거래 0, 가격도 실제와 동떨어짐 → 제외)
-- 핵심 숫자 = '직전 정규장 마감 대비': 미국 자산 16:00 ET, 한국·일본 자산 15:30 KST, 원자재 17:00 ET (평일 기준,
-  휴장일은 반영하지 않음). 마감 시각의 15분봉 종가를 기준 가격으로 쓴다 → 월요일 갭을 미리 가늠
+- 핵심 숫자 = '직전 정규장 마감 대비': 미국 자산 16:00 ET, 한국·일본 자산 15:30 KST, 원자재 17:00 ET (미국·한국
+  휴장일은 건너뛰고 미국 조기 폐장일은 13시대, 일본 휴장일은 미반영). 마감 시각의 15분봉 종가를 기준 가격으로 쓴다 → 월요일 갭을 미리 가늠
 - 실제 지수·주식이 아니라 암호화폐 담보 무기한 선물 가격이라 펀딩비 등으로 실제와 차이가 날 수 있음
 - 24시간 거래대금이 작으면 '거래 적음' 표시
 """
@@ -35,15 +35,37 @@ def _post(body: dict):
     return r.json()
 
 
-def last_close(kind: str, now: pd.Timestamp) -> pd.Timestamp:
-    """now(시간대 있음) 이전 가장 최근 평일 마감 시각 (한국 시각, 시간대 없음). 휴장일은 반영하지 않음."""
-    tz, hh, mm = {"us": (NY, 16, 0), "kr": (KST, 15, 30), "fut": (NY, 17, 0)}[kind]
+def _closed(kind: str, d, kr_open) -> bool:
+    if kind == "kr":
+        return not kr_open(d)
+    from data.global_markets import nyse_holiday  # 원자재(CME)도 휴장일이 뉴욕증시와 대체로 같음
+    return nyse_holiday(d)
+
+
+def _close_hm(kind: str, d) -> tuple[int, int]:
+    from data.global_markets import nyse_early_close
+    if kind != "kr" and nyse_early_close(d):  # 조기 폐장: 주식 13:00 ET, CME 13:15 ET (근사)
+        return (13, 0) if kind == "us" else (13, 15)
+    return {"us": (16, 0), "kr": (15, 30), "fut": (17, 0)}[kind]
+
+
+def last_close(kind: str, now: pd.Timestamp, kr_open=None) -> pd.Timestamp:
+    """now(시간대 있음) 이전 가장 최근 거래일 마감 시각 (한국 시각, 시간대 없음).
+    주말·휴장일은 건너뛰고 조기 폐장일은 13시대 마감. 한국 휴장일 = 네이버 코스피 일봉에 없는 날 (일본 휴장일은 미반영).
+    kr_open: 테스트용 한국 거래일 판정 (기본 krx.is_trading_day)."""
+    if kr_open is None:
+        from data.krx import is_trading_day as kr_open
+    tz = KST if kind == "kr" else NY
     local = now.tz_convert(tz)
-    t = local.normalize() + pd.Timedelta(hours=hh, minutes=mm)
-    while t > local or t.weekday() >= 5:
-        t -= pd.Timedelta(days=1)
-        t = t.normalize() + pd.Timedelta(hours=hh, minutes=mm)
-    return t.tz_convert(KST).tz_localize(None)
+    day = local.normalize()
+    for _ in range(15):
+        if day.weekday() < 5 and not _closed(kind, day.date(), kr_open):
+            hh, mm = _close_hm(kind, day)
+            t = day + pd.Timedelta(hours=hh, minutes=mm)
+            if t <= local:
+                return t.tz_convert(KST).tz_localize(None)
+        day = (day - pd.Timedelta(days=1)).normalize()
+    raise RuntimeError("직전 마감을 찾지 못함")
 
 
 def is_weekend(now: pd.Timestamp | None = None) -> bool:

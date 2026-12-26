@@ -1,4 +1,5 @@
 """미국 증시: 주요 지수, 섹터·스타일 ETF, S&P 500 대형주 히트맵 (Yahoo 일괄 조회)."""
+import functools
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -329,6 +330,11 @@ def _extended_bars(tickers: tuple[str, ...]) -> pd.DataFrame:
 
 
 def nyse_holiday(d) -> bool:
+    return _nyse_holiday(pd.Timestamp(d).date())
+
+
+@functools.lru_cache(maxsize=512)
+def _nyse_holiday(d) -> bool:
     """뉴욕증시 정규 휴장일 (주말 제외): 신정·MLK·대통령의 날·성금요일·메모리얼·준틴스·독립기념일·노동절·추수감사절·성탄절.
     토요일 휴일은 금요일, 일요일 휴일은 월요일에 쉼 (단 신정이 토요일이면 전년 12/31은 개장). 임시 휴장(국장 등)은 미반영."""
     from pandas.tseries.holiday import (GoodFriday, Holiday, USLaborDay, USMartinLutherKingJr, USMemorialDay,
@@ -341,16 +347,30 @@ def nyse_holiday(d) -> bool:
     return any(ts in r.dates(ts, ts) for r in rules)
 
 
+def nyse_early_close(d) -> bool:
+    """13:00 ET 조기 폐장일: 독립기념일 전날(7/3)·추수감사절 다음 날·성탄 전날(12/24). 그날이 휴장이거나 주말이면 아님."""
+    ts = pd.Timestamp(d).normalize()
+    if ts.weekday() >= 5 or nyse_holiday(ts):
+        return False
+    thanksgiving = ts.month == 11 and nyse_holiday(ts - pd.Timedelta(days=1)) and ts.weekday() == 4
+    return (ts.month, ts.day) in ((7, 3), (12, 24)) or thanksgiving
+
+
 def market_session(now: pd.Timestamp) -> str:
-    """뉴욕 시계 기준 현재 세션: 야간 / 프리마켓 / 정규장 / 애프터마켓 / 휴장 (거래소 공휴일은 반영하지 않음).
+    """뉴욕 시계 기준 현재 세션: 야간 / 프리마켓 / 정규장 / 애프터마켓 / 휴장. 거래소 휴장일은 휴장,
+    조기 폐장일은 정규장 13:00·애프터마켓 17:00까지.
     야간 = 일~목 21:00 ~ 다음 날(월~금) 04:00."""
     now = now.tz_convert(NY)
     hhmm, wd = f"{now:%H:%M}", now.weekday()
     if (hhmm >= NIGHT and wd in (6, 0, 1, 2, 3)) or (hhmm < PRE and wd <= 4):
-        return "야간"
-    if wd >= 5 or not PRE <= hhmm < POST_END:
+        trade_day = now.date() + pd.Timedelta(days=1) if hhmm >= NIGHT else now.date()  # 야간 = 다음 거래일 세션
+        return "휴장" if nyse_holiday(trade_day) else "야간"
+    if wd >= 5 or nyse_holiday(now.date()):
         return "휴장"
-    return "프리마켓" if hhmm < REGULAR else "정규장" if hhmm < POST else "애프터마켓"
+    post, post_end = ("13:00", "17:00") if nyse_early_close(now.date()) else (POST, POST_END)
+    if not PRE <= hhmm < post_end:
+        return "휴장"
+    return "프리마켓" if hhmm < REGULAR else "정규장" if hhmm < post else "애프터마켓"
 
 
 def extended_quote(bars: pd.Series, daily: pd.Series, now: pd.Timestamp) -> dict | None:
