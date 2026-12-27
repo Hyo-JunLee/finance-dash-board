@@ -322,14 +322,15 @@ def _fx_commodities() -> None:
 
     def load():
         y2, y10 = m.yields("2Y"), m.yields("10Y")
-        y2d = y2.groupby(y2.index.normalize()).last()
-        y10d = y10.groupby(y10.index.normalize()).last()
+        y2d = m.us_daily(y2)
+        y10d = m.us_daily(y10)
         vals.update(dxy=m.yahoo("DX-Y.NYB"), gold=m.yahoo("GC=F"), copper=m.yahoo("HG=F"), wti=m.yahoo("CL=F"),
                     real=m.fred("DFII10"), bei=m.breakeven_10y(), y10=y10d)
         for key, sym in (("de", "DE2Y-DE"), ("jp", "JP2Y-JP")):
             try:
                 f = m.cnbc_history(sym)
-                vals[key] = (y2d.reindex(f.index, method="ffill") - f).dropna()
+                # 미국 거래일 기준: CNBC 해외 일봉은 날짜가 불규칙(휴장일 호가·토요일 날짜)해서 미국 날짜에 최신 해외 값을 맞춤
+                vals[key] = (y2d - f.sort_index().reindex(y2d.index, method="ffill")).dropna()
             except Exception:
                 vals[key] = pd.Series(dtype=float)
         cg = (vals["copper"] / vals["gold"].reindex(vals["copper"].index, method="ffill") * 1000).dropna()
@@ -502,7 +503,7 @@ def _body() -> None:
             meetings_all = []
         upper, lower, rate_src = with_statement(upper, lower, meetings_all)  # 현재 범위는 성명서 우선 (FRED는 하루 늦음)
         mid = (upper + lower) / 2
-        y2d = y2.groupby(y2.index.normalize()).last()
+        y2d = m.us_daily(y2)
         gap = ((y2d - mid.reindex(y2d.index, method="ffill")) * 100).dropna()
         today = datetime.now().date()
         nxt = next_fomc(today)

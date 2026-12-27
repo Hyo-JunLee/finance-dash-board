@@ -51,9 +51,17 @@ def yahoo(symbol: str, years: int = 10) -> pd.Series:
 
 
 def _append_live(s: pd.Series, value: float | None, ts) -> pd.Series:
-    if value is None or not len(s) or pd.Timestamp(ts).normalize() <= s.index[-1]:
+    from data.rates import ny_date
+    if value is None or not len(s) or ny_date(ts) <= s.index[-1]:  # 같은 미국 거래일 종가가 있으면 종가 우선
         return s
     return pd.concat([s, pd.Series([value], index=[pd.Timestamp(ts)])])
+
+
+def us_daily(s: pd.Series) -> pd.Series:
+    """종가(자정) + 실시간(KST 시각) 섞인 금리 → 미국 날짜별 마지막 값. 실시간 값은 미국 동부 날짜로 묶는다."""
+    from data.rates import ny_date
+    idx = pd.DatetimeIndex([t if t == t.normalize() else ny_date(t) for t in s.index])
+    return s.groupby(idx).last()
 
 
 @st.cache_data(ttl=config.TTL_PRICE, show_spinner=False)

@@ -94,6 +94,12 @@ def get_cnbc_quotes(symbols: tuple[str, ...] = CNBC_SYMBOLS) -> dict[str, tuple[
     return out
 
 
+def ny_date(ts) -> pd.Timestamp:
+    """KST(시간대 없음) 시각 → 미국 동부 날짜(자정). CNBC 체결 시각과 미국 종가 날짜를 같은 기준으로 비교하려고 쓴다
+    (12/24 14:29 ET 마지막 체결 = 한국 12/25 04:29 → 한국 날짜로 비교하면 12/24 종가 뒤의 '새 날'로 붙었음)."""
+    return pd.Timestamp(ts).tz_localize("Asia/Seoul").tz_convert("America/New_York").tz_localize(None).normalize()
+
+
 def get_yield_series(tenor: str, start: date) -> pd.Series:
     """종가 시계열 + 실시간 최신값 1개를 이어붙인 Series.
 
@@ -110,7 +116,7 @@ def get_yield_series(tenor: str, start: date) -> pd.Series:
         live = get_cnbc_quotes().get(cnbc_sym)
     except Exception:
         live = None
-    # 실시간 값이 마지막 종가 이후일 때만 추가 (종가 공시 이후엔 종가가 우선)
-    if live and len(s) and pd.Timestamp(live[1]).normalize() > s.index[-1]:
+    # 실시간 값이 마지막 종가 이후 미국 거래일일 때만 추가 (종가 공시 이후엔 종가가 우선)
+    if live and len(s) and ny_date(live[1]) > s.index[-1]:
         s = pd.concat([s, pd.Series([live[0]], index=[pd.Timestamp(live[1])])])
     return s
