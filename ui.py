@@ -1241,10 +1241,16 @@ def render_us_brief() -> None:
                 st.caption(f"[원문 · {f['time']:%m/%d %H:%M}]({f['link']})" + saved_note(brief))
 
 
-def render_overnight_body(d: dict, watch: bool = True) -> None:
-    """밤사이·마감 정리(AI) 본문: 헤드라인 + 주제별 줄(매체별 첫 기사 링크) + (watch면) 오늘 볼 것 + 출처 안내."""
-    st.markdown(f"**{_brief_esc(d['headline'])}**")
-    for ln in d["lines"]:
+def render_overnight_body(d: dict, watch: bool = True, topics: tuple[str, ...] | None = None) -> None:
+    """밤사이·마감 정리(AI) 본문: 헤드라인 + 주제별 줄(매체별 첫 기사 링크) + (watch면) 오늘 볼 것 + 출처 안내.
+    topics: 주제 이름에 이 말이 들어간 줄만 (헤드라인 생략). 맞는 줄이 없으면 전체."""
+    lines = d["lines"]
+    if topics:
+        picked = [ln for ln in lines if any(t in ln["topic"] for t in topics)]
+        lines = picked or lines
+    if not topics or lines is d["lines"]:
+        st.markdown(f"**{_brief_esc(d['headline'])}**")
+    for ln in lines:
         first = {}
         for x in ln["sources"]:  # 같은 매체는 첫 기사 하나만
             first.setdefault(x["source"], x["link"])
@@ -1258,10 +1264,11 @@ def render_overnight_body(d: dict, watch: bool = True) -> None:
 
 
 def render_bond_briefs() -> None:
-    """채권 맨 위: 미 국채(한화 ★ 채권 아침 시황, 토·일은 @ehdwl FICC '국채금리' 문단) | 국고채(한화 ★ 채권 마감 시황)."""
+    """채권 맨 위: 미 국채(한화 ★ 채권 아침 시황, 토·일은 AI 마감 정리의 금리·연준 줄 + FICC 접어서) | 국고채(한화 ★ 채권 마감 시황)."""
     import config
     from datetime import datetime
-    from data.morning_brief import load_brief, load_closing, load_latest_morning, plan, saved_note
+    from data.morning_brief import (last_us_session, load_brief, load_closing, load_closing_overnight, load_latest_morning,
+                                    plan, saved_note)
     now = datetime.now()
     kind, day = plan(now)
     with st.container(border=True):
@@ -1277,16 +1284,23 @@ def render_bond_briefs() -> None:
                 else:
                     st.markdown("**🌙 미 국채 · 아침 시황**")
                     st.caption("최근 5일 안에 한화 채권 아침 시황 원문이 없습니다")
-            else:
-                f = load_brief("ficc", day).get("ficc")
-                rates = [p for p in (f or {}).get("first", []) if p.startswith("국채금리")]
-                st.markdown(f"**🌙 미 국채 · 주말 정리** · {day:%m/%d}(토) · 금요일 미국장 · @ehdwl (원문)")
-                if rates:
-                    if not config.PUBLIC_MODE:
-                        st.markdown(f"<small>{_brief_esc(rates[0])}</small>", unsafe_allow_html=True)
-                    st.caption(f"[원문 · {f['time']:%m/%d %H:%M}]({f['link']})")
+            else:  # 주말: 직전 미국 거래일 AI 마감 정리의 금리·연준 줄 + @ehdwl FICC 국채금리 문단은 접어서
+                us = last_us_session(now.date())
+                closing = load_closing_overnight(now.date())
+                st.markdown(f"**🌙 미 국채 · 주말 정리** · {us:%m/%d}({_WEEK[us.weekday()]}) 미국장"
+                            + (f" · AI 마감 정리 ({closing['generated_at'][5:16].replace('-', '/')} 작성)" if closing else ""))
+                if closing:
+                    render_overnight_body(closing, watch=False, topics=("금리", "연준"))
                 else:
-                    st.caption("@ehdwl 토요일 글 대기 중 (보통 토요일 06:30경 게시)")
+                    st.caption("AI 마감 정리 준비 중 (토요일 06:30 회차)")
+                brief = load_brief("ficc", day)
+                f = brief.get("ficc")
+                rates = [p for p in (f or {}).get("first", []) if p.startswith("국채금리")]
+                if rates:
+                    with st.expander("@ehdwl FICC 원문 · 국채금리"):
+                        if not config.PUBLIC_MODE:
+                            st.markdown(f"<small>{_brief_esc(rates[0])}</small>", unsafe_allow_html=True)
+                        st.caption(f"[원문 · {f['time']:%m/%d %H:%M}]({f['link']})" + saved_note(brief))
         with right:
             c = load_closing(now.date())
             card = c["cards"].get("채권")
