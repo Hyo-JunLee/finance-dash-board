@@ -263,13 +263,8 @@ def check_morning_brief(now: datetime | None = None):
         return _result(name, used, OK if pending else WARN, "-",
                        f"한화 {'·'.join(missing)} 아침 시황 " + ("게시 전 (보통 08:05~08:50)" if pending else "없음 — 공휴일이거나 제목 형식 변경"))
     f = brief.get("ficc")
-    if f is None:
-        from data.global_markets import nyse_holiday
-        pending = now.weekday() == 5 and now.hour < 8
-        if not pending and nyse_holiday(day - timedelta(days=1)):  # 금요일 미국장이 없으면 휴재 (12/26)
-            return _result(name, used, OK, "-", f"{day:%m/%d} @ehdwl FICC 없음 — 금요일 미국 휴장")
-        return _result(name, used, OK if pending else WARN, "-",
-                       f"{day:%m/%d} @ehdwl FICC " + ("게시 전 (보통 06:30경)" if pending else "없음 — 휴재이거나 '*FICC:' 형식 변경"))
+    if f is None:  # 주말 카드 메인은 AI 마감 정리라 FICC가 없어도 경고하지 않음 (접힌 원문 칸만 빠짐)
+        return _result(name, used, OK, "-", f"{day:%m/%d} @ehdwl FICC 없음 (게시 전·휴재) — AI 마감 정리로 표시")
     if len(f["first"]) < 2:
         return _result(name, used, WARN, f"{f['time']:%m/%d %H:%M}",
                        f"FICC 제목은 읽었지만 국채금리·달러 문단 {len(f['first'])}/2개 — 문단 형식 변경 가능")

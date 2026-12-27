@@ -66,7 +66,7 @@ def test_plan_by_weekday(now, expected):
 
 @pytest.mark.parametrize("now, brief, status", [
     (datetime(2026, 11, 28, 7), {"ficc": None}, "ok"),                       # 토 07시: 게시 전
-    (datetime(2026, 11, 28, 10), {"ficc": None}, "warn"),                    # 토 10시: 없음
+    (datetime(2026, 11, 28, 10), {"ficc": None}, "ok"),                      # 토 10시: 없어도 AI 마감 정리로 대체
     (datetime(2026, 11, 29, 10), {"ficc": {"title": "t", "first": ["국채금리는"], "rest": [],
                                            "time": pd.Timestamp("2026-11-28 06:30")}}, "warn"),  # 문단 하나만
     (datetime(2026, 11, 28, 10), {"ficc": {"title": "t", "first": ["국채금리는", "달러화는"], "rest": [],
@@ -168,3 +168,14 @@ def test_overnight_hidden_when_us_holiday(monkeypatch, tmp_path):
     assert load_overnight(datetime(2026, 12, 26, 10)) is None
     f.write_text(json.dumps({"generated_at": "2026-12-25 06:50", "title": "12/24(목) 미 증시 마감 정리"}))
     assert load_overnight(datetime(2026, 12, 25, 10))["title"].startswith("12/24")
+
+
+def test_closing_overnight_picks_last_us_session_close():
+    from datetime import date
+    from data.morning_brief import load_closing_overnight
+    hist = [{"generated_at": "2026-12-25 00:01", "title": "12/24(목) 미 증시 장 초반 정리", "lines": [1]},
+            {"generated_at": "2026-12-25 06:33", "title": "12/24(목) 미 증시 마감 정리", "lines": [1]},
+            {"generated_at": "2026-12-26 06:32", "title": "12/25(금) 미 증시 마감 정리", "lines": [1]}]  # 휴장일 것
+    for today in (date(2026, 12, 26), date(2026, 12, 27), date(2026, 12, 28)):  # 토·일·월 아침
+        assert load_closing_overnight(today, hist)["generated_at"] == "2026-12-25 06:33"
+    assert load_closing_overnight(date(2026, 12, 19), hist) is None  # 그 주 금요일 마감 정리 없음

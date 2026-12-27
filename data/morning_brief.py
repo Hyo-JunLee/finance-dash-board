@@ -231,6 +231,32 @@ def load_overnight(now: datetime | None = None, max_age_hours: int = 12) -> dict
     return d
 
 
+def _us_day_of(d: dict) -> date | None:
+    """밤사이 정리 회차(00:00·06:30 KST)가 다룬 미국 거래일 = 작성 한국 날짜 하루 전."""
+    try:
+        made = datetime.fromisoformat(d["generated_at"])
+    except Exception:
+        return None
+    return made.date() - timedelta(days=1) if made.hour < 12 else None
+
+
+def load_closing_overnight(today: date, history=None) -> dict | None:
+    """직전 미국 거래일의 AI '마감 정리' (06:30 회차). 주말·월요일 아침 시황 카드와 미국 증시 탭 주말 박스에 쓴다.
+    12시간 제한 없이 기록(collected/overnight_summaries.jsonl)에서 찾는다. history: 테스트용 기록 목록."""
+    import json
+    if history is None:
+        f = config.BASE_DIR / "collected" / "overnight_summaries.jsonl"
+        try:
+            history = [json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
+        except Exception:
+            return None
+    target = last_us_session(today)
+    for d in reversed(history):
+        if _us_day_of(d) == target and "마감" in d.get("title", "") and d.get("lines"):
+            return d
+    return None
+
+
 def last_us_session(today: date) -> date:
     """한국 날짜 today 아침에 볼 직전 미국 거래일 (주말·뉴욕증시 휴장일 건너뜀)."""
     from data.global_markets import nyse_holiday

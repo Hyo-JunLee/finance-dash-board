@@ -1201,10 +1201,11 @@ def _stale_note(day, today, when: str) -> str:
 
 
 def render_us_brief() -> None:
-    """미국 증시 맨 위: 평일 한화 ★ 주식 아침 시황(전날 미국장), 토·일 @ehdwl '한국 증시 관련 수치'(금요일 미국장)."""
+    """미국 증시 맨 위: 평일 한화 ★ 주식 아침 시황(전날 미국장), 토·일 직전 미국 거래일 AI 마감 정리 (+ @ehdwl 원문 접어서)."""
     import config
     from datetime import datetime
-    from data.morning_brief import last_us_session, load_brief, load_latest_morning, plan, saved_note
+    from data.morning_brief import (last_us_session, load_brief, load_closing_overnight, load_latest_morning, plan,
+                                    saved_note)
     now = datetime.now()
     kind, day = plan(now)
     with st.container(border=True):
@@ -1220,22 +1221,40 @@ def render_us_brief() -> None:
                         + _stale_note(m["day"], now.date(), "08:05\\~08:50") + " · 한화투자증권 리서치 (원문)" + saved_note(m))
             render_brief_cards({"주식": card}, ("주식",))
             return
-        f = load_brief("ficc", day).get("ficc")
-        eq = (f or {}).get("equity")
-        if not eq:
-            st.markdown("**🌙 주말 미국장 정리**")
-            st.caption("@ehdwl 토요일 글 대기 중 (보통 토요일 06:30경 게시) · 아래 지수 카드 참고")
-            return
         us = last_us_session(now.date())
-        st.markdown(f"**🌙 주말 미국장 정리** · {day:%m/%d}(토) · {us:%m/%d}({_WEEK[us.weekday()]}) 미국장 · @ehdwl (원문)")
-        st.markdown(f"**{_brief_esc(eq['title'])}**")
-        if not config.PUBLIC_MODE:
-            st.markdown(f"<small>{_brief_esc(eq['numbers'])}</small>", unsafe_allow_html=True)
-            if eq["rest"]:
-                with st.expander("월요일 한국 증시 전망 더 보기"):
-                    for para in eq["rest"]:
+        closing = load_closing_overnight(now.date())
+        if not closing:
+            st.markdown(f"**🌙 주말 미국장 정리** · {us:%m/%d}({_WEEK[us.weekday()]}) 미국장")
+            st.caption("AI 마감 정리 준비 중 (토요일 06:30 회차) · 아래 지수 카드 참고")
+        else:
+            st.markdown(f"**🌙 주말 미국장 정리** · {us:%m/%d}({_WEEK[us.weekday()]}) 미국장 · AI 마감 정리 "
+                        f"({closing['generated_at'][5:16].replace('-', '/')} 작성)")
+            render_overnight_body(closing, watch=False)
+        brief = load_brief("ficc", day)
+        eq = (brief.get("ficc") or {}).get("equity")
+        if eq:  # @ehdwl 원문(한국 증시 관련 수치·월요일 전망)은 접어서
+            f = brief["ficc"]
+            with st.expander(f"@ehdwl 원문 · {eq['title'][:40]}"):
+                if not config.PUBLIC_MODE:
+                    for para in [eq["numbers"], *eq["rest"]]:
                         st.markdown(f"<small>{_brief_esc(para)}</small>", unsafe_allow_html=True)
-        st.caption(f"[원문 · {f['time']:%m/%d %H:%M}]({f['link']})" + saved_note(load_brief("ficc", day)))
+                st.caption(f"[원문 · {f['time']:%m/%d %H:%M}]({f['link']})" + saved_note(brief))
+
+
+def render_overnight_body(d: dict, watch: bool = True) -> None:
+    """밤사이·마감 정리(AI) 본문: 헤드라인 + 주제별 줄(매체별 첫 기사 링크) + (watch면) 오늘 볼 것 + 출처 안내."""
+    st.markdown(f"**{_brief_esc(d['headline'])}**")
+    for ln in d["lines"]:
+        first = {}
+        for x in ln["sources"]:  # 같은 매체는 첫 기사 하나만
+            first.setdefault(x["source"], x["link"])
+        src = " ".join(f"[{name}]({link})" for name, link in first.items())
+        st.markdown(f"- **{ln['topic']}** · {_brief_esc(ln['text'])}" + (f" <small>{src}</small>" if src else ""),
+                    unsafe_allow_html=True)
+    if watch and d.get("watch"):
+        st.markdown(f"- **오늘 볼 것** · {_brief_esc(d['watch'])}")
+    st.caption(f"해외 기사 {d.get('article_count', 0)}건·채널 글 {d.get('post_count', 0)}건·시장 숫자로 AI가 정리 (원문 아님) · "
+               "00:00 장 초반 · 06:30 마감 후 갱신")
 
 
 def render_bond_briefs() -> None:

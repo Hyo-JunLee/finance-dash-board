@@ -13,7 +13,7 @@ from data.market import ALL_ITEMS, fmt_asof, get_snapshot
 from data.news import get_news, load_news_summary
 from data.telegram import load_summary, recent_posts
 from ui import (CONTEXT_CSS, how_to_read, period_change, DOWN_COLOR, UP_COLOR, Z_ALERT, context_html, mini_chart, session_chart, render_brief_cards, render_issues,
-                release_board, render_hl_section, render_news, render_post_list, render_release_insights, render_summary, render_views, show_chart)
+                release_board, render_hl_section, render_overnight_body, render_news, render_post_list, render_release_insights, render_summary, render_views, show_chart)
 
 PERIODS = {"1일": 1, "1주": 7, "1개월": 30, "3개월": 90, "6개월": 180, "1년": 365}  # 1일·1주는 장중 분봉
 # 카드별 장중 데이터 (출처, 심볼, 1일 가로축 세션). 국고 3년은 CNBC 5분봉
@@ -88,26 +88,18 @@ def _esc(text: str) -> str:
     return text.replace("$", "\\$").replace("~", "\\~")  # 달러·물결이 수식·취소선으로 바뀌지 않게
 
 
-def _overnight(expanded: bool) -> None:
-    """밤사이 정리 (AI, 00:00 개장 직후 · 06:30 마감 후). 원문이 없으면 펼쳐서, 있으면 접힌 칸으로."""
-    from data.morning_brief import load_overnight
-    d = load_overnight()
+def _overnight(expanded: bool, fallback_closing: bool = False) -> None:
+    """밤사이 정리 (AI, 00:00 개장 직후 · 06:30 마감 후). 원문이 없으면 펼쳐서, 있으면 접힌 칸으로.
+    fallback_closing: 12시간 안 정리가 없으면 직전 미국 거래일 마감 정리로 대신 (월요일 아침 한화 게시 전 등)."""
+    from data.morning_brief import load_closing_overnight, load_overnight
+    d, fb = load_overnight(), False
+    if not d and fallback_closing:
+        d, fb = load_closing_overnight(datetime.now().date()), True
     if not d:
         return
     title = d.get("title") or "밤사이 정리"
-    with st.expander(f"{title} · {d['generated_at'][11:16]} 작성 · AI 요약", expanded=expanded):
-        st.markdown(f"**{_esc(d['headline'])}**")
-        for ln in d["lines"]:
-            first = {}
-            for x in ln["sources"]:  # 같은 매체는 첫 기사 하나만
-                first.setdefault(x["source"], x["link"])
-            src = " ".join(f"[{name}]({link})" for name, link in first.items())
-            st.markdown(f"- **{ln['topic']}** · {_esc(ln['text'])}" + (f" <small>{src}</small>" if src else ""),
-                        unsafe_allow_html=True)
-        if d.get("watch"):
-            st.markdown(f"- **오늘 볼 것** · {_esc(d['watch'])}")
-        st.caption(f"해외 기사 {d.get('article_count', 0)}건·채널 글 {d.get('post_count', 0)}건·시장 숫자로 AI가 정리 (원문 아님) · "
-                   "00:00 장 초반 · 06:30 마감 후 갱신")
+    with st.expander(f"{title} · {d['generated_at'][5:16].replace('-', '/')} 작성 · AI 요약", expanded=expanded):
+        render_overnight_body(d, watch=not fb)
 
 
 def _kr_holiday(d) -> bool:
@@ -133,30 +125,31 @@ def _morning_brief() -> None:
                 st.caption(("오늘은 국내 휴장일이라 한화 아침 시황이 없음" if closed else
                             "한화 아침 시황 원문 대기 중 (보통 08:05\\~08:50 게시, 공휴일엔 없음)") + " · 위 숫자는 대시보드 데이터"
                            + (f" · :orange[채널 읽기 실패: {brief['error'][:80]}]" if brief.get("error") else ""))
-                _overnight(expanded=True)
+                _overnight(expanded=True, fallback_closing=True)
                 return
             render_brief_cards(cards, HANWHA_KINDS)
             _overnight(expanded=False)
         else:
+            from data.morning_brief import load_closing_overnight
             f = brief.get("ficc")
             us = last_us_session(datetime.now().date())
-            st.markdown(f"**☀️ 주말 시황** · {us:%m/%d}({'월화수목금토일'[us.weekday()]}) 미국장 마감  \n{_esc(numbers_line())}")
-            if not f:
-                st.caption("@ehdwl FICC 원문 대기 중 (보통 토요일 06:30경 게시) · 위 숫자는 대시보드 데이터"
-                           + (f" · :orange[채널 읽기 실패: {brief['error'][:80]}]" if brief.get("error") else ""))
+            closing = load_closing_overnight(datetime.now().date())
+            st.markdown(f"**☀️ 주말 시황** · {us:%m/%d}({'월화수목금토일'[us.weekday()]}) 미국장 마감"
+                        + (f" · AI 마감 정리 ({closing['generated_at'][5:16].replace('-', '/')} 작성)" if closing else ""))
+            if closing:  # 주말 메인 = 직전 미국 거래일 AI 마감 정리 ('오늘 볼 것'은 작성 당일 기준이라 숨김)
+                render_overnight_body(closing, watch=False)
+            else:
+                st.markdown(_esc(numbers_line()))
+                st.caption("AI 마감 정리 준비 중 (토요일 06:30 회차) · 위 숫자는 대시보드 데이터")
                 _overnight(expanded=True)
-                return
-            st.markdown(f"**FICC: {_esc(f['title'])}**")
-            if not config.PUBLIC_MODE:
-                for para in f["first"]:
-                    st.markdown(f"<small>{_esc(para)}</small>", unsafe_allow_html=True)
-                if f["rest"]:
-                    with st.expander("유가·금·원자재·농산물 더 보기"):
-                        for para in f["rest"]:
+            if f:  # @ehdwl FICC 원문은 접어서 (채권·달러·원자재 디테일)
+                with st.expander(f"FICC 원문 · @ehdwl · {f['title'][:40]}"):
+                    if not config.PUBLIC_MODE:
+                        for para in f["first"] + f["rest"]:
                             st.markdown(f"<small>{_esc(para)}</small>", unsafe_allow_html=True)
-            st.caption(f"[원문 · {f['time']:%m/%d %H:%M}]({f['link']}) · 숫자 줄은 대시보드 데이터" + saved_note(brief))
-            _overnight(expanded=False)
-
+                    st.caption(f"[원문 · {f['time']:%m/%d %H:%M}]({f['link']})" + saved_note(brief))
+            elif brief.get("error"):
+                st.caption(f":orange[@ehdwl 채널 읽기 실패: {brief['error'][:80]}]")
 
 _morning_brief()
 if is_weekend():  # 주말: 아침 시황 아래에 24시간 시세 (하이퍼리퀴드)
