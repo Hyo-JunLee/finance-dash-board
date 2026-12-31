@@ -10,6 +10,7 @@
    (이 세 항목은 1)의 이례적 변동 점검에서 뺀다)
 4) 🏛️ FOMC 성명서 변화 요약 · 🗣️ 연준 인사 발언 판정 (data/fed_comms.py): 새로 나오면 claude -p 로 정리 → 화면·텔레그램
 4-0) 🎙️ FOMC 기자회견 (data/fomc_presconf.py): 연준 녹취록 PDF → 개회 발언 요약, 최종본이 오면 질의응답 요약
+4-0-1) 📜 FOMC 의사록 (data/fomc_minutes.py): 연준 보도자료 피드 → 의사록 AI 요약
 4-1) 🇺🇸 베센트 재무장관 발언 (data/treasury_comms.py): 재무부 공식 발언·성명·증언·통화 요약 중 시장 관련만
 4-2) 🗓️ 이번 주 일정 (data/week_ahead.py): 일요일 20:00 KST 미국 지표(중요도 높음·중간)·연준 인사·국채 입찰·국내 일정
 5) 🧭 10년물 AI 판단 (data/bond_view_schedule.py): 토요일 정기 + CPI·고용·PCE·FOMC·10년물 급변 다음 날 아침만
@@ -160,6 +161,12 @@ def main() -> int:
         fomc_presconf.check(fomc_meetings(), send=send if telegram else None, log=log, channel=channel)
     except Exception as e:
         log.exception(f"FOMC 기자회견 점검 실패: {e}")
+        failed = True
+    try:  # 📜 FOMC 의사록 (회의 3주 뒤 14:00 ET, 늦게 깨도 공개 후 7일 안이면 보냄 — data/fomc_minutes.py)
+        from data import fomc_minutes
+        fomc_minutes.check(send=send if telegram else None, log=log, channel=channel)
+    except Exception as e:
+        log.exception(f"FOMC 의사록 점검 실패: {e}")
         failed = True
     try:  # 🇺🇸 베센트 재무장관 공식 발언·성명·증언·통화 요약 (data/treasury_comms.py)
         from data import treasury_comms

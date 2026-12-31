@@ -110,7 +110,7 @@ def _fed_comms(today) -> None:
     from ui import SERIES_COLORS, _base_layout, fomc_summary_html, speech_cards_html
     st.markdown("**🗣️ 연준 커뮤니케이션** · 성명서에서 무엇이 바뀌었나, 연준 인사들은 어느 쪽으로 기울었나")
     meetings = fomc_meetings()
-    t_stmt, t_speech = st.tabs(["📜 FOMC 성명서·기자회견", "🎙️ 연준 인사 발언"])
+    t_stmt, t_speech = st.tabs(["📜 FOMC 성명서·기자회견·의사록", "🎙️ 연준 인사 발언"])
     with t_stmt:
         released = fc.released_meetings(meetings)[-8:]
         if not released:
@@ -128,6 +128,10 @@ def _fed_comms(today) -> None:
             from ui import presconf_html
             st.markdown("**🎙️ 의장 기자회견**")
             st.html(presconf_html(pick, fc._load(fp.STORE, {}).get(pick.isoformat()), fp.pdf_url(pick)))
+            from data import fomc_minutes as fmin
+            from ui import minutes_html
+            st.markdown("**📜 의사록**")
+            st.html(minutes_html(fc._load(fmin.STORE, {}).get(pick.isoformat())))
     with t_speech:
         bo = fc.blackout(meetings, today)
         if bo:

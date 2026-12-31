@@ -1573,6 +1573,24 @@ def fomc_summary_html(view: dict) -> str:
     return "".join(out)
 
 
+def minutes_html(rec: dict | None) -> str:
+    """📜 FOMC 의사록 요약 카드 (data/fomc_minutes.py가 저장한 것). 아직 없으면 안내 한 줄."""
+    e = html.escape
+    ai = (rec or {}).get("ai")
+    if not ai:
+        return (FED_CSS + '<div class="fc-sub">의사록은 회의 3주 뒤 14:00 ET(한국 새벽 3~4시)에 공개 · '
+                '공개되면 AI 요약이 여기와 텔레그램으로 옴</div>')
+    body = f'<div class="fc-pt">🔹 <b>금리 논의</b>: {e(ai["policy"])}</div>' if ai.get("policy") else ""
+    body += "".join(f'<div class="fc-pt">• {e(x)}</div>' for x in ai["points"])
+    body += "".join(f'<div class="fc-q">{e(q["ko"])}<div class="en">“{e(q["en"])}”</div></div>' for q in ai["quotes"])
+    if ai.get("implication"):
+        body += f'<div class="fc-pt">📈 <b>함의</b>: {e(ai["implication"])}</div>'
+    head = (f'<div class="fc-head"><span class="fc-tone" style="background:{TONE_COLOR.get(ai["tone"], "#666")}">'
+            f'{e(ai["tone"])}</span>의사록 · {e(ai["headline"])}</div>')
+    return (FED_CSS + f'<div class="fc-box">{head}{body}<div class="fc-sub">AI 요약 · {e(rec.get("published", ""))} 공개 · '
+            f'인용·숫자는 의사록 원문과 코드로 대조 · <a href="{e(rec["url"])}" target="_blank">원문</a></div></div>')
+
+
 def presconf_html(d, rec: dict | None, url: str) -> str:
     """🎙️ FOMC 기자회견 요약 (data/fomc_presconf.py가 저장한 것): 개회 발언 카드 + 질의응답 카드."""
     e = html.escape
