@@ -44,7 +44,8 @@ def test_check_sends_recent_only_once(monkeypatch, tmp_path):
     rec = fm.check(send=sent.append, channel=ch.append, now=now, get=_get)
     assert rec and seen == [("12/8~9 회의", "Participants observed that inflation remained elevated.\n"
                                              "Several participants noted upside risks.")]
-    assert sent[0].startswith("<b>📜 FOMC 의사록 (12/8~9 회의) · 다소 매파적</b>") and "a &amp; b" in sent[0]
+    assert sent[0].startswith("<b>FOMC 의사록 (12/8~9 회의) · 다소 매파적</b>\n\n<b>몇몇 위원 추가 인상 언급</b>")
+    assert "<b>■ 핵심</b>\n- a &amp; b" in sent[0] and "📜" not in sent[0]
     assert ch[0].endswith("fomcminutes20261209.htm")
     assert fm.check(send=sent.append, channel=ch.append, now=now, get=_get) is None   # 다시 안 보냄
     assert len(sent) == 1 and len(seen) == 1                                           # 10월 것은 7일 지나 무시

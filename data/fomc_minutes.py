@@ -118,18 +118,20 @@ def summarize(label: str, text: str) -> dict:
 
 # ── 텔레그램 ─────────────────────────────────────────────
 def telegram_text(rec: dict) -> str:
+    """다른 알림(밤사이 정리 등)과 같은 형식: 굵은 제목 → 굵은 한 줄 요약 → 굵은 '■ 섹션'별 내용 (이모티콘 없음)."""
+    e = lambda x: html.escape(x, False)  # noqa: E731
     ai = rec["ai"]
-    lines = [ai["headline"], ""]
+    parts = [f"<b>FOMC 의사록 ({meeting_label(rec['title'])}) · {e(ai['tone'])}</b>", "", f"<b>{e(ai['headline'])}</b>"]
     if ai.get("policy"):
-        lines += [f"🔹 금리 논의: {ai['policy']}", ""]
-    lines += ["📌 핵심"] + [f"• {p}" for p in ai["points"]]
+        parts += ["", "<b>■ 금리 논의</b>", e(ai["policy"])]
+    if ai["points"]:
+        parts += ["", "<b>■ 핵심</b>"] + [f"- {e(p)}" for p in ai["points"]]
     if ai["quotes"]:
         q = ai["quotes"][0]
-        lines += ["", f"💬 {q['ko']}", f"   “{q['en']}”"]
+        parts += ["", "<b>■ 원문 인용</b>", e(q["ko"]), f"“{e(q['en'])}”"]
     if ai.get("implication"):
-        lines += ["", f"📈 함의: {ai['implication']}"]
-    head = f"<b>📜 FOMC 의사록 ({meeting_label(rec['title'])}) · {ai['tone']}</b>"  # 첫 줄 굵게 (alerts.send HTML)
-    return head + "\n" + html.escape("\n".join(lines), False)
+        parts += ["", "<b>■ 함의</b>", e(ai["implication"])]
+    return "\n".join(parts)
 
 
 def _save(store: dict) -> None:
@@ -165,8 +167,8 @@ def check(send=None, log=None, channel=None, now: datetime | None = None, get=No
             log.info(f"[FOMC 의사록] {key} · {rec['ai']['tone']} · {rec['ai']['headline']}")
         text = telegram_text(rec)
         if send:
-            send(text + (f"\n\n📊 {config.DASHBOARD_URL}" if config.DASHBOARD_URL else ""))
+            send(text + (f"\n\n대시보드: {html.escape(config.DASHBOARD_URL)}" if config.DASHBOARD_URL else ""))
         if channel:  # 내 채널: 대시보드 주소(사설) 대신 연준 원문 링크
-            channel(text + f"\n\n🔗 {html.escape(url)}")
+            channel(text + f"\n\n원문: {html.escape(url)}")
         return rec
     return None
