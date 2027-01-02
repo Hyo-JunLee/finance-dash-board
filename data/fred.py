@@ -93,20 +93,32 @@ def get_fred_series(series_id: str) -> pd.Series:
 @st.cache_data(ttl=6 * 3600, show_spinner=False)
 def fetch_next_release_date(series_id: str, after: date | None = None) -> date | None:
     """해당 시계열이 속한 발표(release)의 다음 예정일. after를 주면 그날보다 뒤의 첫 발표일
-    (발표 당일엔 FRED 목록 첫 항목이 방금 끝난 발표라서, 마지막 발표일을 넘겨 건너뜀)."""
-    release_id = _get("series/release", series_id=series_id)["releases"][0]["id"]
+    (발표 당일엔 FRED 목록 첫 항목이 방금 끝난 발표라서, 마지막 발표일을 넘겨 건너뜀).
+    FRED는 새해 일정을 늦게 올려서 발표 기관 공식 일정(data.release_schedule)도 보고 둘 중 이른 날을 씀."""
+    from data import release_schedule
     today = fred_today()
-    dates = _get(
-        "release/dates",
-        release_id=release_id,
-        realtime_start=today.isoformat(),
-        realtime_end=(today + timedelta(days=120)).isoformat(),
-        include_release_dates_with_no_data="true",
-        sort_order="asc",
-    )["release_dates"]
     start = (after + timedelta(days=1)) if after and after >= today else today
-    upcoming = [d["date"] for d in dates if d["date"] >= start.isoformat()]
-    return date.fromisoformat(upcoming[0]) if upcoming else None
+    found = []
+    try:
+        release_id = _get("series/release", series_id=series_id)["releases"][0]["id"]
+        dates = _get(
+            "release/dates",
+            release_id=release_id,
+            realtime_start=today.isoformat(),
+            realtime_end=(today + timedelta(days=120)).isoformat(),
+            include_release_dates_with_no_data="true",
+            sort_order="asc",
+        )["release_dates"]
+        upcoming = [d["date"] for d in dates if d["date"] >= start.isoformat()]
+        if upcoming:
+            found.append(date.fromisoformat(upcoming[0]))
+    except Exception:
+        if not release_schedule.SOURCE.get(series_id):
+            raise
+    official = release_schedule.next_date(series_id, start)
+    if official:
+        found.append(official)
+    return min(found) if found else None
 
 
 @st.cache_data(ttl=config.TTL_MACRO, show_spinner=False)
