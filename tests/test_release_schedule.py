@@ -74,3 +74,57 @@ def test_fred_next_uses_official_when_fred_empty(monkeypatch):
     fred.fetch_next_release_date.clear()
     assert fred.fetch_next_release_date("RSAFS") == date(2027, 1, 15)
     assert fred.fetch_next_release_date("PAYEMS") is None
+
+
+PFEI_TEXT = """SCHEDULE OF RELEASE DATES FOR
+PRINCIPAL FEDERAL ECONOMIC INDICATORS FOR 2027
+Advance Report on Durable Goods - Manufacturers' Shipments,
+Inventories, and Orders5
+(Data are for previous month)
+27 25 25 27 27 25 28 25 27 27 24 22
+The Employment Situation
+(Data are for previous month)
+8 5 5 2 7 4 2 6 3 8 5 3
+Consumer Price Index
+(Data are for previous month)
+13 11 10 13 12 10 14 11 14 14 10 10
+Employment Cost Index
+(Data are for previous month)
+29 -- -- 30 -- -- 30 -- -- 29 -- --
+"""
+
+
+def test_parse_pfei():
+    out = rs.parse_pfei(PFEI_TEXT, 2027)
+    assert out["The Employment Situation"][:2] == ["2027-01-08", "2027-02-05"]
+    assert out["Consumer Price Index"][6] == "2027-07-14"  # BLS 일정표와 같음 (6월 CPI 7/14)
+    assert out["Employment Cost Index"] == ["2027-01-29", "2027-04-30", "2027-07-30", "2027-10-29"]
+    assert out["Advance Report on Durable Goods"][0] == "2027-01-27"
+    assert "Producer Price Indexes" not in out
+
+
+def test_next_date_earliest_of_sources_and_events():
+    store = {"pfei": {"Consumer Price Index": ["2027-01-13"], "The Employment Situation": ["2027-01-08"]},
+             "econoday": {"consumer price index": ["2027-01-12"]},
+             "census": {"Advance Monthly Sales for Retail and Food Services": ["2027-01-15"]}}
+    assert rs.next_date("CPIAUCNS", date(2027, 1, 2), store) == date(2027, 1, 12)
+    ev = rs.events(date(2027, 1, 4), date(2027, 1, 8), store)
+    assert [(e["date"], e["short"]) for e in ev] == [(date(2027, 1, 8), "고용보고서")]
+
+
+def test_week_ahead_line_uses_official():
+    from data import week_ahead as w
+    ev = [{"date": date(2027, 1, 8), "et": "08:30", "short": "고용보고서", "name": "x"},
+          {"date": date(2027, 1, 13), "et": "08:30", "short": "CPI", "name": "x"}]
+    line = w.next_week_line(date(2027, 1, 4), fetch=lambda d: [], official=lambda a, b: [e for e in ev if a <= e["date"] <= b])
+    assert line == "01/08(금) 고용보고서"  # 08:30 ET = 22:30 KST 같은 날
+
+
+def test_weekly_review_telegram_format():
+    from data import weekly_review as wr
+    r = {"headline": "금리 <하락>", "summary": ["a", "b"], "bond_view": "중립", "next_week": [f"n{i}" for i in range(7)]}
+    t = wr.telegram_text(date(2027, 1, 1), r)
+    assert t.startswith("<b>주간 채권·매크로 리뷰 (12/28~01/01)</b>")
+    assert "<b>금리 &lt;하락&gt;</b>" in t and "<b>■ 이번 주 요약</b>\n- a\n- b" in t
+    assert "<b>■ 10년물 판단</b>\n중립" in t and "- n4" in t and "- n5" not in t
+    assert "📝" not in t and "•" not in t

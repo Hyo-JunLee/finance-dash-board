@@ -9,7 +9,7 @@
 - 🌐 해외 중앙은행: ECB·BOE·BOJ 금리 결정 (회의일은 data/cb_flash.meeting_days, 예상·이전은 Nasdaq)
 - 🇰🇷 국내: 금통위·수출입동향 (kr_calendar.upcoming) + Nasdaq 한국 지표 중 높음·중간 (world_calendar.kr_nasdaq_rows)
   · 같은 날 Nasdaq에 수출 항목이 있으면 수출입동향 줄은 뺌
-- 👀 다음 주: 주요 지표 이름만 한 줄 (Nasdaq 일정 — ForexFactory엔 다음 주 일정이 없음)
+- 👀 다음 주: 주요 지표 이름만 한 줄 (Nasdaq 일정 + 발표 기관 공식 일정 data/release_schedule — ForexFactory엔 다음 주 일정이 없음)
 - ForexFactory 새 주 전환 시각 관찰: 주말(토·일 KST)마다 일정의 첫 날짜가 바뀐 시각을 .cache/ff_rollover.json에 기록
 """
 import html
@@ -161,10 +161,14 @@ SHORT = {"cpi": "CPI", "core cpi": "CPI", "ppi": "PPI", "core ppi": "PPI", "pce 
          "fed interest rate decision": "FOMC"}
 
 
-def next_week_line(mon: date, fetch=None, bok: list[date] = (), cb: dict[str, set[date]] | None = None) -> str | None:
-    """다음 주 주요 지표 한 줄: '12/22(화) GDP·PCE · 12/24(목) 고용보고서' (Nasdaq 일정, 발표 시각 KST 날짜 기준)."""
+def next_week_line(mon: date, fetch=None, bok: list[date] = (), cb: dict[str, set[date]] | None = None,
+                   official=None) -> str | None:
+    """다음 주 주요 지표 한 줄: '12/22(화) GDP·PCE · 12/24(목) 고용보고서' (발표 시각 KST 날짜 기준).
+    Nasdaq 일정 + 발표 기관 공식 일정(release_schedule — Nasdaq 차단 중에도 CPI·PPI·고용·PCE·GDP·소매판매는 나옴)."""
     from data.consensus import fetch_day
+    from data.release_schedule import events
     fetch = fetch or fetch_day
+    official = official or events
     by_day: dict[date, list[str]] = {}
     for k in range(5):
         d = mon + timedelta(days=k)
@@ -179,6 +183,14 @@ def next_week_line(mon: date, fetch=None, bok: list[date] = (), cb: dict[str, se
                 kd = _kst(datetime(d.year, d.month, d.day, h, m, tzinfo=NY)).date()
                 if SHORT[name] not in by_day.setdefault(kd, []):
                     by_day[kd].append(SHORT[name])
+    try:
+        for e in official(mon, mon + timedelta(days=4)):
+            h, m = map(int, e["et"].split(":"))
+            kd = _kst(datetime(e["date"].year, e["date"].month, e["date"].day, h, m, tzinfo=NY)).date()
+            if e["short"] not in by_day.setdefault(kd, []):
+                by_day[kd].append(e["short"])
+    except Exception:
+        pass
     for d in bok:
         if mon <= d <= mon + timedelta(days=5):
             by_day.setdefault(d, []).append("금통위")

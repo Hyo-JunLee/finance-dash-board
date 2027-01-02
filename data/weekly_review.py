@@ -218,6 +218,31 @@ def _next_week(nxt_mon: date, nxt_fri: date) -> list[str]:
                 out.append(f"{kst_label(d, r.get('gmt'))} {name}"
                            + (f" (예상 {cons})" if cons else ""))
         d += timedelta(days=1)
+    # Nasdaq 차단 중엔 위 목록이 ForexFactory(이번 주만)라 다음 주가 비어 있음 → 발표 기관 공식 일정(BEA·Census·OMB)으로 보탬
+    have = " ".join(out).lower()
+    try:
+        from data.release_schedule import events
+        for e in events(nxt_mon, nxt_fri):
+            keys = {"CPI": ["cpi"], "PPI": ["ppi"], "고용보고서": ["nonfarm", "unemployment rate"], "PCE": ["pce"],
+                    "GDP": ["gdp"], "소매판매": ["retail sales"], "내구재": ["durable"],
+                    "고용비용지수": ["employment cost"]}.get(e["short"], [e["short"].lower()])
+            if not any(k in have for k in keys):
+                out.append(f"{kst_label(e['date'], e['et'])} {e['name']}")
+    except Exception:
+        pass
+    if not any("Speaks" in x for x in out):  # 연준 인사 발언: 연준 공식 일정 (Nasdaq 목록에 발언이 없을 때)
+        try:
+            from data.fed_comms import upcoming_events
+            wd = "월화수목금토일"
+            for e in upcoming_events(14, nxt_mon):
+                if nxt_mon <= e["date"] <= nxt_fri:
+                    t = e["time"]
+                    when = (f"{t:%m/%d}({wd[t.weekday()]}) {t:%H:%M} KST" if t
+                            else f"{e['date']:%m/%d}({wd[e['date'].weekday()]}) (미 동부 날짜)")
+                    out.append(f"{when} {e['speaker']} {e['kind']}"
+                               + (f" — {e['topic']}" if e.get("topic") and "announced" not in e["topic"] else ""))
+        except Exception:
+            pass
     for bank, days in meetings().items():
         for m in days:
             if nxt_mon <= m <= nxt_fri + timedelta(days=1):
@@ -352,11 +377,14 @@ def markdown(fri: date, r: dict) -> str:
 
 
 def telegram_text(fri: date, r: dict) -> str:
-    lines = [f"📝 주간 채권·매크로 리뷰 ({fri - timedelta(days=4):%m/%d}~{fri:%m/%d})", r["headline"], ""]
-    lines += [f"• {s}" for s in r["summary"]]
+    e = lambda x: html.escape(str(x), False)
+    lines = [f"<b>주간 채권·매크로 리뷰 ({fri - timedelta(days=4):%m/%d}~{fri:%m/%d})</b>", "", f"<b>{e(r['headline'])}</b>"]
+    if r["summary"]:
+        lines += ["", "<b>■ 이번 주 요약</b>"] + [f"- {e(s)}" for s in r["summary"]]
     if r.get("bond_view"):
-        lines += ["", f"🧭 10년물 판단: {r['bond_view']}"]
-    lines += ["", "🗓️ 다음 주"] + [f"• {s}" for s in r["next_week"][:5]]
+        lines += ["", "<b>■ 10년물 판단</b>", e(r["bond_view"])]
+    if r["next_week"]:
+        lines += ["", "<b>■ 다음 주 체크포인트</b>"] + [f"- {e(s)}" for s in r["next_week"][:5]]
     return "\n".join(lines)
 
 
@@ -383,7 +411,7 @@ def run(fri: date, send=None, log=None, channel=None) -> dict:
     if log:
         log.info(f"[주간 리뷰] {fri} 작성 · 숫자 제외 {meta.get('dropped_numbers')}")
     if send:
-        send(telegram_text(fri, r) + (f"\n\n📊 {config.DASHBOARD_URL}" if config.DASHBOARD_URL else ""))
+        send(telegram_text(fri, r) + (f"\n\n대시보드: {html.escape(config.DASHBOARD_URL)}" if config.DASHBOARD_URL else ""))
     if channel:  # 내 채널: 대시보드 주소(사설) 없이
         channel(telegram_text(fri, r))
     return r

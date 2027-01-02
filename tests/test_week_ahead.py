@@ -65,7 +65,8 @@ def test_next_week_line():
     days = {date(2026, 12, 22): [{"eventName": "GDP", "gmt": "08:30"}, {"eventName": "Core PCE Price Index", "gmt": "10:00"},
                                  {"eventName": "PCE Price Index", "gmt": "10:00"}, {"eventName": "Building Permits", "gmt": "08:30"}],
             date(2026, 12, 23): [{"eventName": "Fed Interest Rate Decision", "gmt": "14:00"}]}
-    line = w.next_week_line(date(2026, 12, 21), fetch=lambda d: days.get(d, []), bok=[date(2026, 12, 24)])
+    line = w.next_week_line(date(2026, 12, 21), fetch=lambda d: days.get(d, []), bok=[date(2026, 12, 24)],
+                          official=lambda a, b: [])
     assert line == "12/22(화) GDP · 12/23(수) PCE · 12/24(목) FOMC·금통위"  # 발표 시각 KST 날짜로, 중복·비주요 제외
 
 
