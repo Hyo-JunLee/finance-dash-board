@@ -128,3 +128,9 @@ def test_weekly_review_telegram_format():
     assert "<b>금리 &lt;하락&gt;</b>" in t and "<b>■ 이번 주 요약</b>\n- a\n- b" in t
     assert "<b>■ 10년물 판단</b>\n중립" in t and "- n4" in t and "- n5" not in t
     assert "📝" not in t and "•" not in t
+
+
+def test_weekly_review_last_session_skips_holiday_friday():
+    from data import weekly_review as wr
+    assert wr.last_session(date(2027, 1, 1)) == date(2026, 12, 31)  # 신정 휴장
+    assert wr.last_session(date(2026, 12, 18)) == date(2026, 12, 18)

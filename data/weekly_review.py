@@ -72,11 +72,20 @@ def _bp(a, b) -> str:
 
 
 # ── 1) 숫자 모으기 ─────────────────────────────────────
+def last_session(fri: date) -> date:
+    """그 주 마지막 거래일 — 금요일이 휴장(1/1·성금요일 등)이면 그 전 평일."""
+    from data.global_markets import nyse_holiday
+    d = fri
+    while d.weekday() >= 5 or nyse_holiday(d):
+        d -= timedelta(days=1)
+    return d
+
+
 def _rates(fri: date, prev: date) -> tuple[list[str], bool]:
     from data.rates import NOMINAL, REAL, get_treasury_curve
     cur = get_treasury_curve(prev - timedelta(days=10), NOMINAL)
     real = get_treasury_curve(prev - timedelta(days=10), REAL)
-    have_fri = len(cur) and cur.index[-1].date() >= fri
+    have_fri = len(cur) and cur.index[-1].date() >= last_session(fri)
     lines = []
     for col, name in (("2 Yr", "2년"), ("5 Yr", "5년"), ("10 Yr", "10년"), ("30 Yr", "30년")):
         a, da = _last(cur[col], fri)
