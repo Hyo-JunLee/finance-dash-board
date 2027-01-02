@@ -23,7 +23,7 @@ def _setup(tmp_path, monkeypatch, data):
     monkeypatch.setattr(bls.config, "BLS_API_KEY", None, raising=False)
     calls = []
 
-    def fake(ids, year):
+    def fake(ids, year, start=None):
         calls.append(ids)
         return data
     monkeypatch.setattr(bls, "fetch", fake)

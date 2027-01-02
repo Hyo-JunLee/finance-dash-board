@@ -56,9 +56,9 @@ def _load() -> dict:
         return {}
 
 
-def fetch(series_ids: list[str], year: int) -> dict[str, dict[tuple[int, int], float]]:
-    """{시리즈: {(연, 월): 값}} — 작년 1월부터 (전년비 계산용)."""
-    body = {"seriesid": series_ids, "startyear": str(year - 1), "endyear": str(year)}
+def fetch(series_ids: list[str], year: int, start: int | None = None) -> dict[str, dict[tuple[int, int], float]]:
+    """{시리즈: {(연, 월): 값}} — start년(기본: 작년) 1월부터 year년까지 (전년비 계산용)."""
+    body = {"seriesid": series_ids, "startyear": str(year - 1 if start is None else start), "endyear": str(year)}
     key = getattr(config, "BLS_API_KEY", None)
     if key:
         body["registrationkey"] = key
@@ -122,7 +122,10 @@ def actuals(events: list[tuple[str, datetime]], now: datetime) -> dict[tuple[str
         return out
     store["last_query"] = time.time()
     try:
-        data = fetch(sorted({SERIES[ti][0] for ti, _, _ in need}), now.year)
+        # 기준월 연도로 범위를 잡음: 1월 발표(12월 자료)의 전년비는 재작년 12월 값이 필요
+        # (2027-01 CPI 전년비: 발표 연도 기준 '작년 1월부터'면 2025-12가 없어 계산 안 됨)
+        refs = [_shift((t.year, t.month), SERIES[ti][2])[0] for ti, t, _ in need]
+        data = fetch(sorted({SERIES[ti][0] for ti, _, _ in need}), max(refs), start=min(refs) - 1)
     except Exception as e:
         store["last_error"] = str(e)[:200]
         STORE.write_text(json.dumps(store, ensure_ascii=False))

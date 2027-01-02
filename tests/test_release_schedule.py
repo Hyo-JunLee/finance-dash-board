@@ -134,3 +134,46 @@ def test_weekly_review_last_session_skips_holiday_friday():
     from data import weekly_review as wr
     assert wr.last_session(date(2027, 1, 1)) == date(2026, 12, 31)  # 신정 휴장
     assert wr.last_session(date(2026, 12, 18)) == date(2026, 12, 18)
+
+
+def test_bls_january_release_fetches_prior_december(monkeypatch, tmp_path):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from data import bls
+    calls = []
+
+    def fake(ids, year, start=None):
+        calls.append((year, start))
+        return {"CUUR0000SA0": {(2025, 12): 320.0, (2026, 12): 332.8}}
+    monkeypatch.setattr(bls, "fetch", fake)
+    monkeypatch.setattr(bls, "STORE", tmp_path / "bls.json")
+    t = datetime(2027, 1, 13, 8, 30, tzinfo=ZoneInfo("America/New_York"))
+    out = bls.actuals([("CPI y/y", t)], t.replace(minute=35))
+    assert calls == [(2026, 2025)]  # 기준월(2026-12) 연도 기준 → 2025-12 포함
+    assert out[("CPI y/y", t.isoformat())] == "4.0%"
+
+
+def test_collector_waits_for_dns_and_retries():
+    import collect
+    tries = iter([OSError, OSError, None, None, None])
+
+    def resolve(h, port):
+        e = next(tries)
+        if e:
+            raise e()
+    slept = []
+    assert collect.wait_for_network(timeout=60, step=10, resolve=resolve, sleep=slept.append)
+    assert slept == [10, 10]
+    assert not collect.wait_for_network(timeout=20, step=10, resolve=lambda h, p: (_ for _ in ()).throw(OSError()),
+                                        sleep=lambda s: None)
+    n = {"a": 0}
+
+    def flaky():
+        n["a"] += 1
+        if n["a"] == 1:
+            raise ConnectionError("dns")
+
+    def bad():
+        raise ConnectionError("down")
+    assert collect.run_steps([flaky, bad], sleep=lambda s: None) == ["bad"]
+    assert n["a"] == 2

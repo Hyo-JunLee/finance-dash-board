@@ -130,17 +130,63 @@ def collect_fred() -> None:
     log.info(f"FRED: {len(frames)}/{len(macro.FRED_IDS)}개 시계열, {len(df):,}행")
 
 
-def main() -> int:
-    log.info("=== 수집 시작 ===")
-    steps = [collect_calendar, collect_surprises, collect_news, collect_rates_live,
-             collect_market_daily, collect_fred]
+NET_HOSTS = ("quote.cnbc.com", "fchart.stock.naver.com", "api.stlouisfed.org")
+
+
+def wait_for_network(timeout: float = 120, step: float = 10, resolve=None, sleep=None) -> bool:
+    """맥이 잠에서 깬 직후엔 DNS가 아직 안 잡혀 첫 단계들이 NameResolutionError로 실패함
+    (2026-12-31·2027-01-01 사례: CNBC·네이버 단계 실패, 1분 뒤 FRED는 성공) → 이름 풀이가 될 때까지 최대 timeout초 기다림."""
+    import socket
+    import time
+    resolve = resolve or socket.getaddrinfo
+    sleep = sleep or time.sleep
+    waited = 0.0
+    while True:
+        try:
+            for h in NET_HOSTS:
+                resolve(h, 443)
+            if waited:
+                log.info(f"네트워크 연결 확인 ({waited:.0f}초 대기)")
+            return True
+        except OSError:
+            if waited >= timeout:
+                log.warning(f"네트워크 연결 안 됨 ({timeout:.0f}초 대기) — 그대로 진행")
+                return False
+            sleep(step)
+            waited += step
+
+
+def run_steps(steps, retry_wait: float = 60, sleep=None) -> list[str]:
+    """단계를 차례로 실행하고, 실패한 단계는 retry_wait초 뒤 한 번 더 (일시적인 네트워크 오류 대비)."""
+    import time
+    sleep = sleep or time.sleep
     failed = []
     for step in steps:
         try:
             step()
         except Exception as e:
-            failed.append(step.__name__)
+            failed.append(step)
+            log.warning(f"{step.__name__} 실패 (다시 시도 예정): {e}")
+    if not failed:
+        return []
+    sleep(retry_wait)
+    still = []
+    for step in failed:
+        try:
+            step()
+            log.info(f"{step.__name__} 재시도 성공")
+        except Exception as e:
+            still.append(step.__name__)
             log.exception(f"{step.__name__} 실패: {e}")
+    return still
+
+
+def main() -> int:
+    log.info("=== 수집 시작 ===")
+    wait_for_network()
+    steps = [collect_calendar, collect_surprises, collect_news, collect_rates_live,
+             collect_market_daily, collect_fred]
+    failed = run_steps(steps)
     log.info(f"=== 수집 종료 (실패 {len(failed)}개{': ' + ', '.join(failed) if failed else ''}) ===")
     check_health()
     return 1 if failed else 0
