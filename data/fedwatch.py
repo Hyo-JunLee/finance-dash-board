@@ -113,7 +113,9 @@ def fedwatch(today: date | None = None) -> list[dict]:
 def futures_history(today: date, months_back: int = 3, n: int = 13) -> pd.DataFrame:
     """일별 '그 달 평균 실효금리 기대' (열 = (연, 월), 값 = 100 − 종가). months_back개월 전 달부터 n개월치 월물."""
     y0, m0 = today.year + (today.month - 1 - months_back) // 12, (today.month - 1 - months_back) % 12 + 1
-    months = _months(date(y0, m0, 1), n + months_back)
+    # 만기가 지난 월물은 Yahoo에서 내려가 'possibly delisted' 오류만 남김 (2027-01: ZQV26·ZQX26) → 지난달 월물부터만 요청
+    first = (today.year, today.month - 1) if today.month > 1 else (today.year - 1, 12)
+    months = [ym for ym in _months(date(y0, m0, 1), n + months_back) if ym >= first]
     syms = {_symbol(y, m): (y, m) for y, m in months}
     df = download_closes(list(syms), period=f"{months_back + 1}mo", auto_adjust=False)
     if isinstance(df, pd.Series):

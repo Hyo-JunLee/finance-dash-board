@@ -328,7 +328,7 @@ SYSTEM = """너는 미국 채권·매크로 리서치 애널리스트다. 한 �
 - auctions: 국채 입찰 수요
 - global: 해외 금리 (독일·영국·일본 등)와 미국과의 관계
 - cross_asset: 주식·달러·유가·금과 금리의 관계
-- next_week: 다음 주 체크포인트 (배열, 각 "날짜·시각(KST, 입력 표기 그대로) 이벤트 — 왜 중요한지" 1문장)
+- next_week: 다음 주 체크포인트 (배열, 각 "날짜·시각(KST, 입력 표기 그대로) 이벤트 — 왜 중요한지" 1문장). 중요도순: 주요 지표(고용보고서·CPI·PCE·GDP 등)·FOMC·중앙은행 결정을 먼저, 국채 입찰 다음, 연준 인사 발언은 맨 뒤 (앞의 5개만 텔레그램에 나감)
 - takeaway: 다음 주를 보는 관점 1~2문장 (방향 단정 대신 '무엇을 확인하면 어느 쪽인지')"""
 TEXT_KEYS = ("headline", "rates", "data", "fed", "auctions", "global", "cross_asset", "takeaway")
 SCHEMA = {

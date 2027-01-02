@@ -6,6 +6,7 @@
 """
 import io
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
@@ -37,27 +38,33 @@ TENORS = {
 CNBC_SYMBOLS = tuple(v[1] for v in TENORS.values()) + ("US10YTIP",)  # TIPS 10년 = 실질금리
 
 
+def _ny_today() -> date:
+    return datetime.now(ZoneInfo("America/New_York")).date()
+
+
 @st.cache_data(ttl=60 * 60, show_spinner=False)
 def _treasury_year(year: int, kind: str = NOMINAL) -> pd.DataFrame:
-    # 지난 연도는 바뀌지 않으므로 디스크에 영구 저장
+    # 지난 연도는 바뀌지 않으므로 디스크에 영구 저장. '지난 연도' 판단은 뉴욕 날짜로, 새해 사흘째부터
+    # (2027-01-01 00:16 KST = 뉴욕 12/31 오전에 2026년 파일이 12/31 종가 없이 굳은 사례)
     path = config.CACHE_DIR / (f"treasury_{year}.pkl" if kind == NOMINAL else f"treasury_real_{year}.pkl")
-    if year < date.today().year and path.exists():
+    today = _ny_today()
+    if year < today.year and path.exists():
         return pd.read_pickle(path)
     r = requests.get(TREASURY_CSV.format(base=_ARCHIVE[kind], year=year), headers=_HEADERS, timeout=15)
-    if r.status_code == 404 and year < date.today().year:  # 서버에서 내려간 옛 연도 + 캐시 없음 → 그 해만 비움
+    if r.status_code == 404 and year != today.year - 1:  # 서버에서 내려간 옛 연도, 또는 새해 첫 거래일 전의 올해 파일 → 그 해만 비움
         return pd.DataFrame(index=pd.DatetimeIndex([], name="Date"))
     r.raise_for_status()
     df = pd.read_csv(io.StringIO(r.text))
     df.index = pd.to_datetime(df.pop("Date"), format="%m/%d/%Y")
     df = df.sort_index()
-    if year < date.today().year:
+    if today >= date(year + 1, 1, 3):
         df.to_pickle(path)
     return df
 
 
 def get_treasury_curve(start: date, kind: str = NOMINAL) -> pd.DataFrame:
     """start 이후 재무부 수익률 곡선. 명목 컬럼: '1 Mo', '2 Yr', '10 Yr' … / 실질 컬럼: '5 YR', '10 YR' …"""
-    frames = [_treasury_year(y, kind) for y in range(start.year, date.today().year + 1)]
+    frames = [_treasury_year(y, kind) for y in range(start.year, max(date.today().year, _ny_today().year) + 1)]
     df = pd.concat(frames).sort_index()
     return df[df.index >= pd.Timestamp(start)]
 
